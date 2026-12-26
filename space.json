@@ -1,0 +1,8 @@
+{
+  "description": "A stock trading workbench for A-shares, Hong Kong stocks, and US stocks, combining pre-trade guidance such as checklists, position sizing, and stop-loss/take-profit planning with trade recording, holdings, and performance review.",
+  "entry": "client/dist/index.html",
+  "name": "股票交易工作台",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "gu-piao-jiao-yi-gong-zuo-tai"
+}
