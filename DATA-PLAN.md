@@ -37,8 +37,10 @@ Symbol search speed rework (2026-12-23, user reported "正在查询" too slow;
 measured Eastmoney suggest 1.5–4.3s serially followed by Sina quotes
 0.6–1.3s + 300ms debounce): client now matches instantly against a local
 index (user's historical symbols + recently picked in localStorage +
-built-in common ETFs/leaders, case-insensitive) and shows recent/common
-symbols on focus; remote search runs after 150ms debounce across all
+built-in common ETFs/leaders, case-insensitive); candidates appear only
+after the user starts typing (2026-12-28: no recent/common list on drawer
+open or focus, clearing the input collapses the panel); remote search
+runs after 150ms debounce across all
 three markets regardless of the form's selected market. Server races
 Tencent smartbox `https://smartbox.gtimg.cn/s3/?q=...&t=all` (measured
 0.8–1.3s, Chinese name/pinyin/code, A/HK/US; filters warrants, RMB
@@ -402,3 +404,207 @@ before buy date → close-date close (includes buy day): CSI 300
 rows; unavailable still shows —, tiny true values get a third decimal.
 Detail page bottom padding increased so the cumulative card clears the
 shell bottom bar. No new source.
+
+Want-to-buy list card clarity pass (2026-12-28, user-confirmed against
+the grouped preview): name 16px, why/condition 13px at 1.65 line-height,
+target % 16px gold, roomier row padding (18px) and group spacing, live
+price demoted to small muted text at the right of the name row so the
+why/condition lines get full width; card grows taller, clarity first.
+
+Want-to-buy list (2026-12-28, user-selected grouped preview): new
+`watchlist` table on the guide (home) tab below the principles card —
+deep-navy card, gold target-% column, four role groups （压舱打底 /
+增长引擎 / 防御弹药 / 卫星观察）, allocation band, live total.
+Why-buy and buy-condition are user-authored per item, never prefilled.
+Seeded once via post-submit `seedWatchlist` (only when the table is
+empty, so deletions never resurrect) with the user's own list:
+红利低波 515450 30%; 标普500 VOO / 纳指100 QQQM / 伯克希尔B BRK.B
+10% each; 短融ETF 20% (name only, code TBD); 黄金ETF 518880 10%;
+南方东西精选 5% (user's wording, code TBD); 豆粕ETF 5% (name only);
+恒生科技 and 创业板基金 as observe-only (no %). Current prices for
+coded items reuse the existing getCandidateQuotes (Sina/Yahoo),
+polled 30s in session / 5min off-hours; unavailable prices are
+omitted, never fabricated. Swipe-to-delete with undo, tap to edit,
+symbol search reuses the existing local index + remote suggest.
+No new external source.
+
+Watchlist clarity + price fix (2026-12-28, user screenshot): card
+compacted back to the grouped preview proportions (name/pct 15px,
+why/condition 12px/1.55, row padding 10px, group title margin 14px)
+so 7-8 rows show per screen; allocation band colors now gold/blue-grey
+only (#c9a86a/#6f96c4/#a8bdd6/#546f95). Missing prices root cause:
+`enrichCandidateQuotes` capped the Sina batch at 1.5s while the request
+itself measures ~1.2s, so the whole batch timed out and only Yahoo
+fallback survivors (VOO) showed; cap raised to 4s, Yahoo fallback
+2.5s with no 6-item slice. Sina has no BRK.B (gb_brkb price恒0,
+gb_brk_b empty; Tencent qt.gtimg.cn unreachable, Yahoo 429, Stooq
+bot-blocked — all tested 2026-12-28), so US gaps now fall back to
+CNBC batch quotes
+`https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=BRK.B|VOO|QQQM&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json`
+(free, no key; values matched Sina for VOO/QQQM, BRK.B 587.84).
+Client also re-polls every 20s while any coded watchlist price is
+still missing.
+
+Watchlist price removed + card coordination (2026-12-28, user request):
+想买清单 rows no longer show current price/change and the card no longer
+polls quotes (getCandidateQuotes itself stays for search candidates and
+closed-cycle 现价）. 股票准则 white card and 想买清单 navy card unified:
+both rounded-[20px], px-5 padding, 12px gap between them; principles
+type/rows tightened (title 19px, rows py-2, quote 12.5px/1.6), watchlist
+header/band spacing tightened (title 19px, band mt-3). Content and
+colors unchanged.
+
+Watchlist white-card unification (2026-12-28, user chose option A):
+想买清单 changed from deep-navy + champagne-gold to a white card unified
+with the 股票准则 card — white surface, light blue-grey hairline border,
+rounded-[20px], px-5 padding, same soft shadow (dark mode follows the
+principles card's navy gradient). All gold removed: TARGET ALLOCATION
+grey-blue eyebrow, serif navy title, navy bold target-% column, navy
+group titles with blue-grey hairlines and grey group subtotals, dark
+names / grey codes, grey-blue 为什么买， navy 什么条件买， allocation
+band in deep-navy→blue-grey gradient (#173763/#4a6fa0/#8fa9c9/#c3d2e6),
+add button light-grey circle with navy plus. Groups, content, and
+add/edit/swipe-delete unchanged; no other page touched. No new source.
+
+Trade drawer fixed size (2026-12-29, user screenshots): the 记一笔 drawer
+is now fixed at 92dvh tall in both AI and manual modes (same width/height,
+no jump when switching the segmented toggle); title + toggle stay pinned,
+the mode content scrolls inside the drawer (AI panel at top with blank
+space below), and the manual submit button is pinned to the drawer bottom.
+No new source.
+Quick-entry preview gating (2026-12-29, user screenshot): typing only
+「买入」no longer pops the 标的待确认 card; the preview/confirm card and
+save button appear only once a symbol is recognized (candidate or pickable
+alternatives). Direction-only / incomplete input shows just the input and
+examples; recognized symbol with missing price/quantity still allows
+in-card fill-in. No new source.
+No-feel refresh (2026-12-29, user: 页面总是刷新): client quote polling
+removed — the 30s in-session / 5min off-hours interval spun the refresh
+icon, ticked the updated-at clock, and re-rendered on every price change.
+Now quotes fetch once on page open and once on return to foreground
+(skipped while a drawer is open or an input is focused), plus the manual
+refresh button (only manual refresh spins the icon). Unchanged prices
+still merge without re-render; changed prices update numbers only.
+Server-side scheduled refresh/alerts unchanged. No new source.
+Drawer keyboard stability + silent incremental quotes (2026-12-29, user
+screenshots: drawer sank exposing the A-share card, then filled the screen,
+when the keyboard opened; user asked for 同花顺-style refresh): the trade
+drawer no longer sizes with dvh — on open it locks pixel height (92% of the
+then viewport) and top-anchors with an 8% top margin, so keyboard
+open/close never moves or resizes the sheet (only width change/rotation
+relocks; AI/manual equal size kept). Focusing an input scrolls only the
+drawer's inner content (extra bottom scroll room) to bring the field above
+the keyboard. Quote refresh is silent incremental again: every 20s during
+market hours (client session windows mirror the server's; background stops,
+returning to foreground fetches once, drawer open / input focused skips),
+merging only quote rows whose price/changePct/prevClose actually changed —
+unchanged rows keep their object and updated-at text, all-unchanged means
+zero re-render, no spinner except manual refresh. No new source.
+Drawer height per user screenshot (2026-12-29, "高度不是应该这样吗"): the
+记一笔 drawer is ~44% of viewport height (locked px at open, min 340px),
+bottom-anchored — not 92svh top-full. With the keyboard open it slides up
+(visualViewport inset, 300ms transition) so its bottom sits right above the
+keyboard and its top lands ~18% down the screen, content filling the box
+(AI textarea stretches to fill, no large blank area); keyboard closed it
+rests at the screen bottom. AI/manual share the same height, manual form
+scrolls inside with the submit button pinned at the drawer bottom.
+Desktop keeps the centered 92svh sheet. No new source.
+Drawer height correction + image recognition (2026-12-29, user screenshots):
+manual drawer height unchanged (~44svh locked px, bottom-anchored,
+keyboard lifts whole sheet). AI mode same height; its content compacted
+to fit without clipping — single-line 48px input auto-growing to max
+3 lines, one-row horizontally scrollable example chips, image button
+beside the input. Confirm card appearance grows the drawer smoothly
+by measured content height up to 72svh (inner scroll beyond), shrinking
+back when the card clears; keyboard-open height capped to the visible
+area above the keyboard. New `recognizeTradeImage` action: user picks/
+shoots a trade-confirmation screenshot (同花顺/富途 etc.), client
+compresses to JPEG (long edge 1800px), server vision inference
+(`ctx.inference.complete` with image) extracts per-trade side/market/
+symbol/name/price/quantity-or-lots/fee/date; unclear fields return
+null and surface as 待确认 in the existing preview cards (editable,
+removable, 转手动， confirm-to-save with undo). Nothing is saved by
+recognition itself; failure shows an honest message suggesting manual
+entry. No image bytes are persisted.
+No page-side polling (2026-12-29, user final): all client timers for
+quotes removed (incl. the 20s silent incremental poll). Prices fetch
+once on page open, once on return to foreground, and on manual refresh
+only; staying on the page, numbers never change on their own. Server
+scheduled refresh and price alerts unchanged.
+Zero auto-refresh, final (2026-12-29, user complaint): removed the
+20s quote interval, the on-open quote fetch (600ms timer), and the
+visibilitychange foreground fetch. State query is staleTime Infinity
+with refetchOnMount/Focus/Reconnect all false; search/benchmark/cycle
+queries also never refetch on focus/reconnect. After opening, the page
+does no timed fetch, re-pull, or re-render — only the manual refresh
+button (and the user's own saves) update data. Remaining setTimeouts
+are interaction-only (notice auto-dismiss, search debounce, focus
+reveal, cache write). AI drawer now shrinks to measured content height
+(no blank area under the card; examples wrap fully), confirm card
+expands it up to 78svh; manual drawer height unchanged.
+Manual drawer unfolded (2026-12-29, user screenshot "这个怎么还是折叠了"):
+manual/editing drawer expands to ~85svh (locked px at open, keyboard
+lifts whole sheet and caps height to visible area above keyboard) so
+symbol/price/quantity/date/fee fields are visible on open; submit stays
+pinned below the scroll area and never covers fields (scroll bottom
+padding reduced to pb-4). AI mode keeps content-fit height, confirm
+card up to 78svh. No new source.
+Quote freeze + A500 recognition (2026-12-29, user complaints):
+refresh source hunt — client has no setInterval/refetchInterval/
+visibilitychange refetch, state query staleTime Infinity with focus/
+reconnect/mount refetch off; the remaining mover is the server-side
+5-minute scheduled refreshQuotes writing the quotes table, whose
+changes reach the open page and jump numbers/updated-at text.
+Displayed quotes are now frozen at page open (new symbols merge in,
+manual-price toggles apply immediately); only the manual refresh
+button (and user-initiated alert check) updates the frozen values.
+Image recognition: name containing A500 with no code puts
+563360 A500ETF华泰柏瑞 first in candidates (local-first merge over
+remote results), candidate chips show Chinese short names instead of
+English full names (A500 English names -> 中证A500ETF), and a code
+visible in the image locks that symbol with no candidate chips.
+No new source.
+Tonghuashun-style silent refresh (2026-12-29, user: 页面永不刷新、价格静默
+更新到当前分钟；supersedes the quote-freeze entries above): during trading
+hours the client polls `refreshQuotes` with `poll=true` about every 3s
+(after the previous fetch completes); server fetches only markets in
+session, writes the DB only when price/change/prevClose actually changed
+(no platform push / whole-page re-render when flat), returns fetch-time
+`updatedAt` so the displayed 更新时间 follows the current minute, skips
+the plan-alert check when nothing changed, and throttles the Yahoo
+fallback for Sina-missing symbols (e.g. BRK.B) to ~1/min. Client merges
+incrementally (`mergeQuotes`): only changed quote entries are replaced,
+unchanged keeps object identity, all-unchanged returns the same Map —
+zero re-render, layout/scroll/drawer/input/selection untouched; the
+updated-at text advances at most once per minute when price is flat.
+Background tab stops polling, foreground return fetches once; closed
+markets are not fetched and are labeled 休市 (summary chip + holdings row
++ detail header); bottom-sheet drawers or focused inputs pause updates
+(fullscreen symbol detail does not), closing/blurring syncs and refetches
+immediately; manual refresh button and pull-to-refresh retained. Verified
+in probe 2026-12-29 11:20–11:21 CST: 159915 detail price ticked
+2.238→2.236, 更新时间 11:20→11:21 (current minute), 65s idle pixel diff
+0.604% confined to number glyphs, layout identical. No new source.
+Trade drawer motion (2026-12-29, user reference 咔皮记账 recording):
+记一笔 sheet expands smoothly from the bottom into a rounded card
+(420ms iOS-spring transform, backdrop fade), closes by sliding down
+(300ms, resets deferred until unmount, keyboard dismissed in sync);
+keyboard movement is tracked per-frame via visualViewport + rAF and the
+card transform follows 1:1 with transitions disabled while the keyboard
+moves (no lag/jump), height transitions (380ms spring) only for
+AI/manual mode and confirm-card growth; segmented AI/手动 has a sliding
+indicator and content crossfades. Function unchanged; silent-refresh
+standard kept (drawer open still pauses quote updates). No new source.
+Bottom input bar (2026-12-29, user: 页面也优化下，参考我发的，输入这块；
+咔皮记账 recording): trades tab top AI记一笔/记一笔 buttons replaced by a
+resident bottom rounded input bar (「说一句记交易…」+ image-recognition
+icon + 手动 entry, safe-area offset, list bottom padding so rows scroll
+clear). Tapping the bar expands the existing sheet smoothly and
+auto-focuses the one-sentence input (keyboard tracked 1:1 as before);
+the image icon picks screenshots directly from the bar (keeps the user
+gesture) and hands the files to QuickTradePanel, which recognizes them
+once on open without raising the keyboard; 手动 opens the manual form
+fully expanded. Sheet gains a grab handle and larger top radius; while
+the sheet is open the bar slides down/fades out, and on close it slides
+back in sync with the sheet retracting. AI/手动 sliding indicator and
+silent quote refresh unchanged; no other page touched. No new source.

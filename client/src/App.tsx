@@ -1,7 +1,9 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  ArrowLeftRight,
+  ArrowUp,
   BarChart3,
   Bell,
   Briefcase,
@@ -12,6 +14,7 @@ import {
   Check,
   ChevronDown,
   ClipboardCheck,
+  ImagePlus,
   Info,
   ListOrdered,
   Loader2,
@@ -326,13 +329,13 @@ function StockPrinciplesCard() {
   return (
     <section
       aria-label="股票准则"
-      className="overflow-hidden rounded-2xl border border-[#dbe4f0] bg-[var(--surface)] shadow-[0_10px_28px_-18px_rgba(10,33,66,0.35)] dark:border-[#26344a] dark:bg-[linear-gradient(160deg,#161f30_0%,#141c2a_55%,#111927_100%)]"
+      className="overflow-hidden rounded-[20px] border border-[#dbe4f0] bg-[var(--surface)] shadow-[0_10px_28px_-18px_rgba(10,33,66,0.35)] dark:border-[#26344a] dark:bg-[linear-gradient(160deg,#161f30_0%,#141c2a_55%,#111927_100%)]"
     >
       <button
         type="button"
         aria-expanded={open}
         aria-label={open ? "股票准则，点击折叠" : "股票准则，点击展开"}
-        className="flex w-full items-end justify-between gap-3 px-5 pb-3 pt-4 text-left"
+        className="flex w-full items-end justify-between gap-3 px-5 pb-2.5 pt-3.5 text-left"
         onClick={() => setOpen((v) => !v)}
       >
         <span>
@@ -340,7 +343,7 @@ function StockPrinciplesCard() {
             Principles
           </span>
           <span
-            className="mt-1 block text-[21px] font-semibold leading-none tracking-[0.14em] text-[#102c52] dark:text-[#dbe7f7]"
+            className="mt-1 block text-[19px] font-semibold leading-none tracking-[0.14em] text-[#102c52] dark:text-[#dbe7f7]"
             style={serifFont}
           >
             股票准则
@@ -352,22 +355,22 @@ function StockPrinciplesCard() {
         </span>
       </button>
       {open && (
-        <div className="px-5 pb-4">
+        <div className="px-5 pb-3.5">
           <span
             aria-hidden
             className="block h-px bg-[linear-gradient(90deg,#173763,rgba(23,55,99,0.18)_70%,transparent)] dark:bg-[linear-gradient(90deg,#7aa2d6,rgba(122,162,214,0.22)_70%,transparent)]"
           />
           <ol className="divide-y divide-[#e3eaf3] dark:divide-[#26344a]">
             {STOCK_PRINCIPLES.map((p) => (
-              <li key={p.numeral} className="flex items-baseline gap-3.5 py-2.5">
+              <li key={p.numeral} className="flex items-baseline gap-3.5 py-2">
                 <span
                   aria-hidden
-                  className="w-6 shrink-0 text-center text-[19px] font-semibold leading-none text-[#173763] dark:text-[#a9c4e8]"
+                  className="w-6 shrink-0 text-center text-[17px] font-semibold leading-none text-[#173763] dark:text-[#a9c4e8]"
                   style={serifFont}
                 >
                   {p.numeral}
                 </span>
-                <span className="text-[14.5px] leading-6 text-[#2b3a52] dark:text-[#d7e0ee]">
+                <span className="text-[14px] leading-[1.55] text-[#2b3a52] dark:text-[#d7e0ee]">
                   {p.rest}
                 </span>
               </li>
@@ -375,7 +378,7 @@ function StockPrinciplesCard() {
           </ol>
           <blockquote className="mt-1 border-l-2 border-[#173763]/50 py-0.5 pl-3.5 dark:border-[#7aa2d6]/60">
             <p
-              className="text-[13px] italic leading-6 text-[#54677f] dark:text-[#a9c4e8]"
+              className="text-[12.5px] italic leading-[1.6] text-[#54677f] dark:text-[#a9c4e8]"
               style={serifFont}
             >
               最好的投资往往就在眼前，留意你正在用的、正在喜欢的、正在花钱买的东西，那里往往就藏着下一个十倍股。
@@ -387,23 +390,948 @@ function StockPrinciplesCard() {
   );
 }
 
-/** 各市场常规交易时段（不含节假日），决定自动轮询频率。 */
-function isMarketOpen(market: Market, now = new Date()): boolean {
-  const tz = market === "US" ? "America/New_York" : "Asia/Shanghai";
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(now);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-  const weekday = get("weekday");
-  if (weekday === "Sat" || weekday === "Sun") return false;
-  const mins = Number(get("hour")) * 60 + Number(get("minute"));
-  if (market === "A") return (mins >= 570 && mins < 690) || (mins >= 780 && mins < 900);
-  if (market === "HK") return (mins >= 570 && mins < 720) || (mins >= 780 && mins < 960);
-  return mins >= 570 && mins < 960;
+/* ---------- 想买清单（操作指导页）：目标仓位按角色分组 ----------
+   白卡与股票准则卡统一（白底、浅灰蓝细边框、深海军蓝标题/仓位、
+   蓝灰梯度色带，无金色）。为什么买 / 什么条件买由用户添加时自己填，
+   不预填；不显示现价（用户要求）。左滑直接删除（可撤销），
+   点行编辑，长按拖动排序/换组，右上浅灰圆＋添加。 */
+
+type WatchlistItem = State["watchlist"][number];
+type WatchlistGroupKey = WatchlistItem["groupKey"];
+
+const WATCHLIST_GROUPS: { key: WatchlistGroupKey; label: string; color: string }[] = [
+  { key: "ballast", label: "压舱打底", color: "#173763" },
+  { key: "growth", label: "增长引擎", color: "#4a6fa0" },
+  { key: "defense", label: "防御弹药", color: "#8fa9c9" },
+  { key: "satellite", label: "卫星观察", color: "#c3d2e6" },
+];
+
+function fmtTargetPct(v: number): string {
+  return `${Number(v.toFixed(2))}%`;
+}
+
+function fmtAmountCompact(v: number): string {
+  if (v >= 1e8) return `${Number((v / 1e8).toFixed(2))}亿`;
+  if (v >= 1e4) return `${Number((v / 1e4).toFixed(2))}万`;
+  return fmtNum(v, 0);
+}
+
+function WatchlistCard({
+  items,
+  knownSymbols,
+}: {
+  items: WatchlistItem[];
+  knownSymbols: LocalSymbol[];
+}) {
+  const queryClient = useQueryClient();
+  const invalidate = useInvalidate();
+  const { swipeOpenId, setSwipeOpenId } = useSwipeOpen();
+  const [sheetItem, setSheetItem] = useState<WatchlistItem | "new" | null>(null);
+  const [undoItem, setUndoItem] = useState<WatchlistItem | null>(null);
+  const [notice, setNotice] = useState("");
+
+  /* 长按拖动排序：长按 350ms 拾起（移动超过 10px 则让给滚动/左滑），
+     拖动中 preview 即时重排——组内调序、拖过其他分组标题自动换组，
+     分组 % 合计与色带按 preview 实时算；其他行 FLIP 让位动画，
+     被拖行 transform 直写 DOM 1:1 跟手。松手乐观更新 + 服务端落库，
+     失败回滚并提示。拖动中四组全显示（空组出虚线落点），
+     左滑删除在拖动中禁用，松手后的 click 被吞掉不误开编辑。 */
+  const [preview, setPreview] = useState<WatchlistItem[] | null>(null);
+  const previewRef = useRef<WatchlistItem[] | null>(null);
+  previewRef.current = preview;
+  const [draggingId, setDraggingId] = useState<number | null>(null);
+  const displayItems = preview ?? items;
+  const rowRefs = useRef(new Map<number, HTMLLIElement>());
+  const headerRefs = useRef(new Map<WatchlistGroupKey, HTMLLIElement>());
+  const flipPrevRef = useRef<Map<number, number> | null>(null);
+  const suppressClickUntilRef = useRef(0);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pressRef = useRef<{
+    id: number;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastY: number;
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const dragRef = useRef<{
+    id: number;
+    pointerId: number;
+    grabDy: number;
+    lastClientY: number;
+    dy: number;
+    slotTop: number;
+    original: WatchlistItem[];
+    ended: boolean;
+  } | null>(null);
+
+  const totalPct = displayItems.reduce((s, i) => s + (i.targetPct ?? 0), 0);
+  const groupSubtotal = (key: WatchlistGroupKey) =>
+    displayItems.filter((i) => i.groupKey === key).reduce((s, i) => s + (i.targetPct ?? 0), 0);
+  const groupedOf = (list: WatchlistItem[]) =>
+    WATCHLIST_GROUPS.flatMap((g) => list.filter((i) => i.groupKey === g.key));
+
+  const remove = useMutation({
+    mutationFn: (item: WatchlistItem) => api.deleteWatchlistItem({ id: item.id }),
+    onMutate: (item) => {
+      setNotice("");
+      setUndoItem(item);
+      queryClient.setQueryData<State>(["state"], (old) =>
+        old ? { ...old, watchlist: old.watchlist.filter((w) => w.id !== item.id) } : old,
+      );
+    },
+    onError: (_e, item) => {
+      setUndoItem((cur) => (cur?.id === item.id ? null : cur));
+      setNotice(`删除「${item.name}」失败，已恢复，请重试`);
+      invalidate();
+    },
+  });
+
+  const restore = useMutation({
+    mutationFn: (item: WatchlistItem) =>
+      api.saveWatchlistItem({
+        id: null,
+        market: item.market,
+        symbol: item.symbol,
+        name: item.name,
+        groupKey: item.groupKey,
+        targetPct: item.targetPct,
+        amount: item.amount,
+        whyBuy: item.whyBuy,
+        buyCondition: item.buyCondition,
+      }),
+    onSuccess: () => {
+      setUndoItem(null);
+      invalidate();
+    },
+    onError: () => setNotice("恢复失败，请重新添加这只标的"),
+  });
+
+  const reorder = useMutation({
+    mutationFn: (args: { next: WatchlistItem[]; previous: WatchlistItem[] }) =>
+      api.reorderWatchlist({
+        items: args.next.map((i) => ({ id: i.id, groupKey: i.groupKey })),
+      }),
+    onError: (_e, args) => {
+      queryClient.setQueryData<State>(["state"], (old) =>
+        old ? { ...old, watchlist: args.previous } : old,
+      );
+      setNotice("顺序保存失败，已恢复到拖动前，请重试");
+    },
+  });
+
+  const captureFlipRects = () => {
+    const map = new Map<number, number>();
+    for (const [id, el] of rowRefs.current) map.set(id, el.getBoundingClientRect().top);
+    flipPrevRef.current = map;
+  };
+
+  const applyDragTransform = () => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const el = rowRefs.current.get(drag.id);
+    if (!el) return;
+    drag.dy = drag.lastClientY - drag.grabDy - drag.slotTop;
+    el.style.transform = `translateY(${drag.dy}px) scale(1.02)`;
+  };
+
+  /* preview 变化后：其他行从旧位置 FLIP 滑到新位置让位；
+     被拖行按新槽位重算 transform，视觉位置钉在手指上不跳。 */
+  useLayoutEffect(() => {
+    const prev = flipPrevRef.current;
+    flipPrevRef.current = null;
+    const drag = dragRef.current;
+    if (prev) {
+      for (const [id, top] of prev) {
+        if (drag && id === drag.id) continue;
+        const el = rowRefs.current.get(id);
+        if (!el) continue;
+        el.getAnimations().forEach((a) => a.cancel());
+        const delta = top - el.getBoundingClientRect().top;
+        if (Math.abs(delta) > 0.5) {
+          el.animate(
+            [{ transform: `translateY(${delta}px)` }, { transform: "translateY(0px)" }],
+            { duration: 230, easing: "cubic-bezier(0.32,0.72,0,1)" },
+          );
+        }
+      }
+    }
+    if (drag) {
+      const el = rowRefs.current.get(drag.id);
+      if (el) {
+        drag.slotTop = el.getBoundingClientRect().top - drag.dy;
+        applyDragTransform();
+      }
+    }
+    // applyDragTransform 只读 refs，不参与依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview]);
+
+  const updateInsertion = (clientY: number) => {
+    const drag = dragRef.current;
+    if (!drag || drag.ended) return;
+    const current = previewRef.current ?? groupedOf(items);
+    // 目标分组：手指越过哪个分组标题，就归哪个组（标题上方归上一组）
+    let target: WatchlistGroupKey = WATCHLIST_GROUPS[0]?.key ?? "ballast";
+    for (const g of WATCHLIST_GROUPS) {
+      const head = headerRefs.current.get(g.key);
+      if (head && clientY >= head.getBoundingClientRect().top - 4) target = g.key;
+    }
+    const dragged = current.find((i) => i.id === drag.id);
+    if (!dragged) return;
+    const perGroup = new Map<WatchlistGroupKey, WatchlistItem[]>();
+    for (const g of WATCHLIST_GROUPS) {
+      perGroup.set(
+        g.key,
+        current.filter((i) => i.groupKey === g.key && i.id !== drag.id),
+      );
+    }
+    const targetRows = perGroup.get(target) ?? [];
+    let index = 0;
+    for (const row of targetRows) {
+      const el = rowRefs.current.get(row.id);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (clientY > rect.top + rect.height / 2) index += 1;
+    }
+    targetRows.splice(index, 0, { ...dragged, groupKey: target });
+    const next = WATCHLIST_GROUPS.flatMap((g) => perGroup.get(g.key) ?? []);
+    const same =
+      next.length === current.length &&
+      next.every((item, i) => item.id === current[i]?.id && item.groupKey === current[i]?.groupKey);
+    if (same) return;
+    captureFlipRects();
+    previewRef.current = next;
+    setPreview(next);
+  };
+
+  const endDrag = (commit: boolean) => {
+    const drag = dragRef.current;
+    if (!drag || drag.ended) return;
+    drag.ended = true;
+    suppressClickUntilRef.current = Date.now() + 700;
+    const finalItems = previewRef.current ?? drag.original;
+    const changed =
+      finalItems.length !== drag.original.length ||
+      finalItems.some(
+        (item, i) => item.id !== drag.original[i]?.id || item.groupKey !== drag.original[i]?.groupKey,
+      );
+    if (commit && changed) {
+      const previous = queryClient.getQueryData<State>(["state"])?.watchlist ?? items;
+      const perGroup = new Map<WatchlistGroupKey, number>();
+      const withOrder = finalItems.map((item) => {
+        const next = (perGroup.get(item.groupKey) ?? 0) + 1;
+        perGroup.set(item.groupKey, next);
+        return { ...item, sortOrder: next };
+      });
+      queryClient.setQueryData<State>(["state"], (old) =>
+        old ? { ...old, watchlist: withOrder } : old,
+      );
+      reorder.mutate({ next: finalItems, previous });
+    }
+    const settle = () => {
+      const el = rowRefs.current.get(drag.id);
+      if (el) {
+        el.style.transition = "transform 230ms cubic-bezier(0.32,0.72,0,1)";
+        el.style.transform = "translateY(0px) scale(1)";
+      }
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = setTimeout(() => {
+        settleTimerRef.current = null;
+        dragRef.current = null;
+        captureFlipRects();
+        const settledEl = rowRefs.current.get(drag.id);
+        if (settledEl) {
+          settledEl.style.transition = "";
+          settledEl.style.transform = "";
+        }
+        previewRef.current = null;
+        setPreview(null);
+        setDraggingId(null);
+      }, 240);
+    };
+    if (!commit && changed) {
+      // 取消：先把 preview 还原（被拖行仍钉在手指处），再滑回原槽位
+      captureFlipRects();
+      previewRef.current = drag.original;
+      setPreview(drag.original);
+      requestAnimationFrame(settle);
+    } else {
+      settle();
+    }
+  };
+
+  /* 拖动中的全局监听：跟手移动、松手落位、Esc/取消还原；
+     touchmove 非 passive 阻止页面滚动抢手势；贴边自动滚动。 */
+  useEffect(() => {
+    if (draggingId === null) return;
+    const onMove = (e: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || drag.ended || e.pointerId !== drag.pointerId) return;
+      drag.lastClientY = e.clientY;
+      applyDragTransform();
+      updateInsertion(e.clientY);
+    };
+    const onUp = (e: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      endDrag(true);
+    };
+    const onCancel = (e: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      endDrag(false);
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") endDrag(false);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    document.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("keydown", onKey);
+    // 贴边自动滚动：手指停在视口上下边缘时滚动页面并重算插入位
+    let raf = 0;
+    const tick = () => {
+      const drag = dragRef.current;
+      if (drag && !drag.ended) {
+        const y = drag.lastClientY;
+        const edge = 72;
+        let dy = 0;
+        if (y < edge) dy = -Math.ceil((edge - y) / 6);
+        else if (y > window.innerHeight - edge) dy = Math.ceil((y - (window.innerHeight - edge)) / 6);
+        if (dy !== 0) {
+          window.scrollBy(0, dy);
+          applyDragTransform();
+          updateInsertion(y);
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      document.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("keydown", onKey);
+      cancelAnimationFrame(raf);
+    };
+    // updateInsertion/endDrag 读当次 preview，preview 变化时重绑
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draggingId, preview]);
+
+  useEffect(
+    () => () => {
+      if (pressRef.current) clearTimeout(pressRef.current.timer);
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    },
+    [],
+  );
+
+  const cancelPress = () => {
+    if (!pressRef.current) return;
+    clearTimeout(pressRef.current.timer);
+    pressRef.current = null;
+  };
+
+  const activateDrag = (item: WatchlistItem, pointerId: number, clientY: number) => {
+    pressRef.current = null;
+    const el = rowRefs.current.get(item.id);
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    captureFlipRects();
+    dragRef.current = {
+      id: item.id,
+      pointerId,
+      grabDy: clientY - rect.top,
+      lastClientY: clientY,
+      dy: 0,
+      slotTop: rect.top,
+      original: groupedOf(items),
+      ended: false,
+    };
+    setNotice("");
+    setSwipeOpenId(null);
+    suppressClickUntilRef.current = Date.now() + 700;
+    setDraggingId(item.id);
+    previewRef.current = groupedOf(items);
+    setPreview(previewRef.current);
+    try {
+      navigator.vibrate?.(12);
+    } catch {
+      /* 不支持震动的设备静默 */
+    }
+  };
+
+  const onRowPointerDown = (e: React.PointerEvent, item: WatchlistItem) => {
+    if (draggingId !== null) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    cancelPress();
+    const pointerId = e.pointerId;
+    const timer = setTimeout(() => {
+      const press = pressRef.current;
+      if (press && press.id === item.id) activateDrag(item, pointerId, press.lastY);
+    }, 350);
+    pressRef.current = {
+      id: item.id,
+      pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastY: e.clientY,
+      timer,
+    };
+  };
+
+  const onRowPointerMove = (e: React.PointerEvent) => {
+    const press = pressRef.current;
+    if (!press || press.pointerId !== e.pointerId) return;
+    press.lastY = e.clientY;
+    if (Math.hypot(e.clientX - press.startX, e.clientY - press.startY) > 10) cancelPress();
+  };
+
+  const bandBase = Math.max(totalPct, 100);
+
+  return (
+    <section
+      aria-label="想买清单"
+      className="relative overflow-hidden rounded-[20px] border border-[#dbe4f0] bg-[var(--surface)] px-5 py-4 shadow-[0_10px_28px_-18px_rgba(10,33,66,0.35)] dark:border-[#26344a] dark:bg-[linear-gradient(160deg,#161f30_0%,#141c2a_55%,#111927_100%)]"
+    >
+      <div className="relative flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[10px] font-medium uppercase tracking-[0.38em] text-[#7a8fb0] dark:text-[#7aa2d6]">
+            Target Allocation
+          </p>
+          <h2
+            className="mt-1 text-[19px] font-semibold leading-none tracking-[0.14em] text-[#102c52] dark:text-[#dbe7f7]"
+            style={serifFont}
+          >
+            想买清单
+          </h2>
+          <p className="mt-1.5 text-[12.5px] tabular-nums text-[#7a8fb0] dark:text-[#8fa9c9]">
+            {displayItems.length} 只 · 目标仓位合计 {fmtTargetPct(totalPct)}
+            {totalPct > 100 && <span className="text-[#d92d20] dark:text-[#f97066]"> · 超过 100%</span>}
+            {displayItems.length > 1 && <span> · 长按拖动排序</span>}
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-label="添加想买的标的"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#eef2f8] text-[#173763] transition active:scale-95 dark:bg-[#22314a] dark:text-[#a9c4e8]"
+          onClick={() => setSheetItem("new")}
+        >
+          <Plus size={18} />
+        </button>
+      </div>
+
+      {displayItems.length > 0 && (
+        <div
+          className="relative mt-3 flex h-1.5 overflow-hidden rounded-full bg-[#e8eef6] dark:bg-white/10"
+          role="img"
+          aria-label={`仓位配比：${WATCHLIST_GROUPS.map(
+            (g) => `${g.label} ${fmtTargetPct(groupSubtotal(g.key))}`,
+          ).join("，")}`}
+        >
+          {WATCHLIST_GROUPS.map((g) => {
+            const sub = groupSubtotal(g.key);
+            if (sub <= 0) return null;
+            return (
+              <span
+                key={g.key}
+                className="h-full shrink-0 transition-[width] duration-200 ease-out"
+                style={{ width: `${(sub / bandBase) * 100}%`, backgroundColor: g.color }}
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {displayItems.length === 0 ? (
+        <p className="relative mt-5 text-sm leading-relaxed text-[#7a8fb0] dark:text-[#8fa9c9]">
+          还没有想买的标的。点右上角＋添加，写下目标仓位、为什么买、什么条件买。
+        </p>
+      ) : (
+        <ul className="relative">
+          {WATCHLIST_GROUPS.flatMap((g) => {
+            const rows = displayItems.filter((i) => i.groupKey === g.key);
+            if (rows.length === 0 && draggingId === null) return [];
+            const sub = groupSubtotal(g.key);
+            const header = (
+              <li
+                key={`head-${g.key}`}
+                ref={(el) => {
+                  if (el) headerRefs.current.set(g.key, el);
+                  else headerRefs.current.delete(g.key);
+                }}
+                className="mt-3 pb-1"
+              >
+                <div className="flex items-center gap-3">
+                  <h3 className="shrink-0 text-[13px] font-semibold tracking-[0.18em] text-[#173763] dark:text-[#a9c4e8]">
+                    {g.label}
+                  </h3>
+                  <span
+                    aria-hidden
+                    className="h-px flex-1 bg-[linear-gradient(90deg,rgba(23,55,99,0.28),transparent)] dark:bg-[linear-gradient(90deg,rgba(122,162,214,0.35),transparent)]"
+                  />
+                  {(sub > 0 || draggingId !== null) && (
+                    <span className="shrink-0 font-mono text-xs tabular-nums text-[#8a97a8] dark:text-[#7d90ad]">
+                      {fmtTargetPct(sub)}
+                    </span>
+                  )}
+                </div>
+              </li>
+            );
+            if (rows.length === 0) {
+              return [
+                header,
+                <li
+                  key={`empty-${g.key}`}
+                  aria-hidden
+                  className="mt-1 flex h-11 items-center justify-center rounded-xl border border-dashed border-[#c3d2e6] text-xs text-[#8a97a8] dark:border-[#33465f] dark:text-[#7d90ad]"
+                >
+                  拖到这里
+                </li>,
+              ];
+            }
+            return [
+              header,
+              ...rows.map((item, idx) => (
+                <li
+                  key={item.id}
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(item.id, el);
+                    else rowRefs.current.delete(item.id);
+                  }}
+                  className={
+                    draggingId === item.id
+                      ? "relative z-30 rounded-xl bg-[var(--surface)] shadow-[0_18px_38px_-12px_rgba(10,33,66,0.5)] will-change-transform dark:bg-[#1a2436]"
+                      : "relative"
+                  }
+                >
+                  <SwipeDeleteRow
+                    id={item.id}
+                    openId={swipeOpenId}
+                    setOpenId={setSwipeOpenId}
+                    deleteLabel={`删除想买标的 ${item.name}`}
+                    foregroundClassName={
+                      draggingId === item.id
+                        ? "rounded-xl bg-[var(--surface)] dark:bg-[#1a2436]"
+                        : "bg-[var(--surface)] dark:bg-[#141c2a]"
+                    }
+                    hideDeleteWhenClosed
+                    disabled={draggingId !== null}
+                    onDelete={() => remove.mutate(item)}
+                  >
+                    <button
+                      type="button"
+                      aria-label={`编辑想买标的 ${item.name}，长按拖动调整顺序`}
+                      className={`flex w-full select-none gap-3 py-2.5 text-left transition active:opacity-80 [-webkit-touch-callout:none] ${
+                        idx > 0 && draggingId !== item.id
+                          ? "border-t border-[#e9eef5] dark:border-[#26344a]"
+                          : ""
+                      }`}
+                      onPointerDown={(e) => onRowPointerDown(e, item)}
+                      onPointerMove={onRowPointerMove}
+                      onPointerUp={cancelPress}
+                      onPointerCancel={cancelPress}
+                      onContextMenu={(e) => {
+                        if (pressRef.current || draggingId !== null) e.preventDefault();
+                      }}
+                      onClick={() => {
+                        if (Date.now() < suppressClickUntilRef.current) return;
+                        setSheetItem(item);
+                      }}
+                    >
+                      <span className="w-[46px] shrink-0 pt-[2px]">
+                        {item.targetPct !== null ? (
+                          <span className="font-mono text-[15px] font-semibold leading-none tabular-nums text-[#173763] dark:text-[#a9c4e8]">
+                            {fmtTargetPct(item.targetPct)}
+                          </span>
+                        ) : (
+                          <span className="text-xs tracking-[0.14em] text-[#9aa7ba] dark:text-[#7d90ad]">观察</span>
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="text-[15px] font-medium leading-5 text-[#1c2b42] dark:text-[#e6edf7]">
+                            {item.name}
+                          </span>
+                          {item.symbol ? (
+                            <span className="font-mono text-[11.5px] tabular-nums text-[#8a97a8] dark:text-[#7d90ad]">
+                              {item.symbol}
+                            </span>
+                          ) : (
+                            <span className="text-[11.5px] text-[#b0bccd] dark:text-[#66788f]">代码待确认</span>
+                          )}
+                          {item.amount !== null && (
+                            <span className="text-[11.5px] tabular-nums text-[#8a97a8] dark:text-[#7d90ad]">
+                              打算买 {fmtAmountCompact(item.amount)}
+                            </span>
+                          )}
+                        </span>
+                        <span
+                          className={`mt-1 block text-[12px] leading-[1.55] ${
+                            item.whyBuy
+                              ? "text-[#54677f] dark:text-[#a9bcd4]"
+                              : "text-[#b0bccd] dark:text-[#66788f]"
+                          }`}
+                        >
+                          <span className="text-[#9aa7ba] dark:text-[#7d90ad]">为什么买 · </span>
+                          {item.whyBuy || "还没填，点这里写"}
+                        </span>
+                        <span
+                          className={`mt-0.5 block text-[12px] leading-[1.55] ${
+                            item.buyCondition
+                              ? "font-medium text-[#173763] dark:text-[#c8dbf2]"
+                              : "text-[#b0bccd] dark:text-[#66788f]"
+                          }`}
+                        >
+                          <span className="font-normal text-[#7a8fb0] dark:text-[#8fa9c9]">什么条件买 · </span>
+                          {item.buyCondition || "还没填，点这里写"}
+                        </span>
+                      </span>
+                    </button>
+                  </SwipeDeleteRow>
+                </li>
+              )),
+            ];
+          })}
+        </ul>
+      )}
+
+      {notice && (
+        <p role="status" className="relative mt-3 text-xs text-[#d92d20] dark:text-[#f97066]">
+          {notice}
+        </p>
+      )}
+
+      {sheetItem !== null && (
+        <WatchlistSheet
+          item={sheetItem === "new" ? null : sheetItem}
+          knownSymbols={knownSymbols}
+          onClose={() => setSheetItem(null)}
+          onDelete={
+            sheetItem === "new"
+              ? undefined
+              : () => {
+                  const target = sheetItem;
+                  setSheetItem(null);
+                  remove.mutate(target);
+                }
+          }
+        />
+      )}
+      {undoItem && (
+        <UndoToast
+          message={`已删除 ${undoItem.name}`}
+          onUndo={() => restore.mutate(undoItem)}
+          onDismiss={() => setUndoItem(null)}
+        />
+      )}
+    </section>
+  );
+}
+
+function WatchlistSheet({
+  item,
+  knownSymbols,
+  onClose,
+  onDelete,
+}: {
+  item: WatchlistItem | null;
+  knownSymbols: LocalSymbol[];
+  onClose: () => void;
+  onDelete?: () => void;
+}) {
+  const invalidate = useInvalidate();
+  const [symbolQuery, setSymbolQuery] = useState(item?.symbol ?? "");
+  const [symbol, setSymbol] = useState(item?.symbol ?? "");
+  const [market, setMarket] = useState<Market | null>(item?.market ?? null);
+  const [selected, setSelected] = useState<Candidate | null>(null);
+  const [name, setName] = useState(item?.name ?? "");
+  const [groupKey, setGroupKey] = useState<WatchlistGroupKey>(item?.groupKey ?? "satellite");
+  const [targetPct, setTargetPct] = useState(
+    item?.targetPct !== null && item?.targetPct !== undefined ? String(item.targetPct) : "",
+  );
+  const [amount, setAmount] = useState(
+    item?.amount !== null && item?.amount !== undefined ? String(item.amount) : "",
+  );
+  const [whyBuy, setWhyBuy] = useState(item?.whyBuy ?? "");
+  const [buyCondition, setBuyCondition] = useState(item?.buyCondition ?? "");
+  const [formError, setFormError] = useState("");
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.saveWatchlistItem({
+        id: item?.id ?? null,
+        market: symbol ? market : null,
+        symbol,
+        name: name.trim(),
+        groupKey,
+        targetPct: parseNum(targetPct),
+        amount: parseNum(amount),
+        whyBuy: whyBuy.trim(),
+        buyCondition: buyCondition.trim(),
+      }),
+    onSuccess: () => {
+      invalidate();
+      onClose();
+    },
+    onError: (e) => setFormError(e.message),
+  });
+
+  const pickSymbol = (c: Candidate) => {
+    setSelected(c);
+    setSymbolQuery(c.symbol);
+    setSymbol(c.symbol);
+    setMarket(c.market);
+    setName(c.name);
+  };
+
+  const onSymbolQueryChange = (v: string) => {
+    setSymbolQuery(v);
+    const trimmed = v.trim();
+    if (!trimmed) {
+      setSelected(null);
+      setSymbol("");
+      setMarket(null);
+      return;
+    }
+    if (selected && trimmed.toUpperCase() !== selected.symbol) setSelected(null);
+    // 手打代码（字母/数字/点）直接作为代码；打中文名是在联想搜索，不当代码存
+    if (/^[A-Za-z0-9.]{1,20}$/.test(trimmed)) setSymbol(trimmed.toUpperCase());
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return setFormError("请填写标的名称。");
+    if (symbol && !market) return setFormError("填了代码请选择市场（A股 / 港股 / 美股），或清空代码只存名称。");
+    const pct = parseNum(targetPct);
+    if (targetPct.trim() !== "" && (pct === null || pct <= 0 || pct > 100))
+      return setFormError("目标仓位要大于 0 且不超过 100%，观察中的标的可以留空。");
+    const amt = parseNum(amount);
+    if (amount.trim() !== "" && (amt === null || amt <= 0))
+      return setFormError("打算买金额要大于 0，不填也可以。");
+    setFormError("");
+    save.mutate();
+  };
+
+  const amountNum = parseNum(amount);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 sm:items-center"
+      role="dialog"
+      aria-modal="true"
+      aria-label={item ? `编辑想买标的 ${item.name}` : "添加想买的标的"}
+    >
+      <button type="button" aria-label="关闭想买清单抽屉" className="absolute inset-0 cursor-default" onClick={onClose} />
+      <form
+        onSubmit={submit}
+        onKeyDown={(e) => {
+          // 拼音组合中的回车只确认拼音，不提交表单
+          if (e.key === "Enter" && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229))
+            e.preventDefault();
+        }}
+        className="sheet-up relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-[var(--surface)] p-5 pb-safe text-[var(--text)] sm:rounded-3xl"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold">{item ? "编辑想买标的" : "添加想买的标的"}</h3>
+            <p className="mt-1 text-[13px] text-[var(--dim)]">
+              为什么买、什么条件买都由你自己写。
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="关闭"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-alt)] text-[var(--dim)] transition active:scale-95"
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="mt-4">
+          <SymbolSearch
+            id="watchlist-symbol"
+            label="标的（输入代码 / 名称 / 拼音联想带入，可选）"
+            value={symbolQuery}
+            onChange={onSymbolQueryChange}
+            onSelect={pickSymbol}
+            knownSymbols={knownSymbols}
+            placeholder="如 515450、红利低波、黄金ETF、VOO、hldb"
+          />
+          {selected && <SelectedChip c={selected} extra="市场与货币已自动带入" />}
+          {!symbol && (
+            <p className="mt-1.5 text-xs text-[var(--dim)]">
+              代码还没定可以先不填，只存名称，之后点开再补。
+            </p>
+          )}
+        </div>
+
+        <div className="mt-3">
+          <label className={labelCls} htmlFor="watchlist-name">
+            名称 *
+          </label>
+          <input
+            {...FIELDS.saveWatchlistItem.name}
+            id="watchlist-name"
+            aria-label="标的名称"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="如 红利低波"
+            className={inputCls}
+          />
+        </div>
+
+        <div className="mt-3">
+          <span className={labelCls}>市场</span>
+          <div className="flex rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] p-0.5" role="group" aria-label="标的市场">
+            {(
+              [
+                [null, "代码未定"],
+                ["A", "A股"],
+                ["HK", "港股"],
+                ["US", "美股"],
+              ] as [Market | null, string][]
+            ).map(([key, label]) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={market === key}
+                onClick={() => setMarket(key)}
+                className={`flex-1 rounded-md px-2 py-1.5 text-sm font-medium ${
+                  market === key ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--dim)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {symbol && market && (
+            <p className="mt-1.5 text-xs text-[var(--dim)]">
+              {symbol} · {MARKETS[market].label} · {MARKETS[market].currency}，现价会自动显示在清单里。
+            </p>
+          )}
+        </div>
+
+        <div className="mt-3">
+          <span className={labelCls}>分组</span>
+          <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="想买清单分组">
+            {WATCHLIST_GROUPS.map((g) => (
+              <button
+                key={g.key}
+                type="button"
+                aria-pressed={groupKey === g.key}
+                onClick={() => setGroupKey(g.key)}
+                className={`rounded-lg border px-1 py-2 text-[13px] font-medium transition active:scale-[0.98] ${
+                  groupKey === g.key
+                    ? "border-[#173763] bg-[#173763] text-white dark:border-[#7aa2d6] dark:bg-[#7aa2d6] dark:text-[#0b2142]"
+                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--dim)]"
+                }`}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          <div>
+            <label className={labelCls} htmlFor="watchlist-pct">
+              目标仓位（%）
+            </label>
+            <input
+              {...FIELDS.saveWatchlistItem.targetPct}
+              id="watchlist-pct"
+              aria-label="目标仓位百分比"
+              value={targetPct}
+              onChange={(e) => setTargetPct(e.target.value)}
+              placeholder="如 30，观察可留空"
+              inputMode="decimal"
+              className={`${inputCls} font-mono tabular-nums`}
+            />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="watchlist-amount">
+              打算买金额（可选）
+            </label>
+            <input
+              {...FIELDS.saveWatchlistItem.amount}
+              id="watchlist-amount"
+              aria-label="打算买金额"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="如 200000"
+              inputMode="decimal"
+              className={`${inputCls} font-mono tabular-nums`}
+            />
+            {amountNum !== null && amountNum >= 10000 && (
+              <p className="mt-1 text-xs tabular-nums text-[var(--dim)]">≈ {fmtAmountCompact(amountNum)}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-3">
+          <label className={labelCls} htmlFor="watchlist-why">
+            为什么买
+          </label>
+          <textarea
+            {...FIELDS.saveWatchlistItem.whyBuy}
+            id="watchlist-why"
+            aria-label="为什么买"
+            value={whyBuy}
+            onChange={(e) => setWhyBuy(e.target.value)}
+            placeholder="为什么买它？写给你自己看"
+            rows={2}
+            className={`${inputCls} resize-none leading-6`}
+          />
+        </div>
+        <div className="mt-3">
+          <label className={labelCls} htmlFor="watchlist-condition">
+            什么条件买
+          </label>
+          <textarea
+            {...FIELDS.saveWatchlistItem.buyCondition}
+            id="watchlist-condition"
+            aria-label="什么条件买"
+            value={buyCondition}
+            onChange={(e) => setBuyCondition(e.target.value)}
+            placeholder="到什么条件就买？写给你自己看"
+            rows={2}
+            className={`${inputCls} resize-none leading-6`}
+          />
+        </div>
+
+        {formError && (
+          <p role="alert" className="mt-3 text-sm text-[var(--up)]">
+            {formError}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={save.isPending}
+          className={`mt-4 min-h-11 w-full rounded-full text-sm font-medium text-white transition active:scale-[0.98] disabled:opacity-40 ${navyBg}`}
+        >
+          {save.isPending ? "保存中…" : item ? "保存修改" : "加入想买清单"}
+        </button>
+        {onDelete && (
+          <button
+            type="button"
+            className="mt-2 min-h-11 w-full rounded-full text-sm font-medium text-[var(--up)] transition active:scale-[0.98]"
+            onClick={onDelete}
+          >
+            删除这只
+          </button>
+        )}
+      </form>
+    </div>
+  );
 }
 
 function fmtClock(iso: string): string {
@@ -507,6 +1435,9 @@ function SwipeDeleteRow({
   setOpenId,
   onDelete,
   deleteLabel,
+  foregroundClassName = "bg-[var(--surface)]",
+  hideDeleteWhenClosed = false,
+  disabled = false,
   children,
 }: {
   id: number;
@@ -514,6 +1445,12 @@ function SwipeDeleteRow({
   setOpenId: (id: number | null) => void;
   onDelete: () => void;
   deleteLabel: string;
+  /** 前景底色：深色卡片上用透明前景时配合 hideDeleteWhenClosed，
+      关闭状态藏起红色删除钮，避免透过前景露出来。 */
+  foregroundClassName?: string;
+  hideDeleteWhenClosed?: boolean;
+  /** 长按拖动排序进行中时禁用左滑，避免两个手势打架。 */
+  disabled?: boolean;
   children: React.ReactNode;
 }) {
   const open = openId === id;
@@ -543,7 +1480,9 @@ function SwipeDeleteRow({
         aria-label={deleteLabel}
         aria-hidden={!open && dragX === null}
         tabIndex={open ? 0 : -1}
-        className="absolute inset-y-0 right-0 flex items-center justify-center bg-[#d92d20] text-sm font-medium text-white"
+        className={`absolute inset-y-0 right-0 flex items-center justify-center bg-[#d92d20] text-sm font-medium text-white ${
+          hideDeleteWhenClosed && !open && dragX === null ? "invisible" : ""
+        }`}
         style={{ width: SWIPE_DELETE_W }}
         onClick={() => {
           setOpenId(null);
@@ -553,7 +1492,7 @@ function SwipeDeleteRow({
         删除
       </button>
       <div
-        className="relative bg-[var(--surface)]"
+        className={`relative ${foregroundClassName}`}
         style={{
           transform: `translateX(${offset}px)`,
           transition: dragX === null ? "transform 240ms cubic-bezier(0.32,0.72,0,1)" : "none",
@@ -572,6 +1511,11 @@ function SwipeDeleteRow({
           };
         }}
         onPointerMove={(e) => {
+          if (disabled) {
+            gesture.current = null;
+            setDragX(null);
+            return;
+          }
           const g = gesture.current;
           if (!g || g.pointerId !== e.pointerId) return;
           const dx = e.clientX - g.startX;
@@ -664,7 +1608,8 @@ function UndoToast({
       queryKey 丢弃。选中后自动切换市场/货币/每手（父组件处理）。
    3) 现价异步补：候选先显示代码/名称/市场，现价/涨跌/港股每手随后
       批量补上；选中时价格还没到，补到后经 onEnrich 回填（不覆盖手改价）。
-   4) 聚焦空输入时展示最近 / 常用标的；查不到或超时如实提示可手动填写。 */
+   4) 打开抽屉 / 聚焦时不默认展开常用列表，开始输入后才出候选，
+      清空输入即收起；查不到或超时如实提示可手动填写。 */
 
 type Candidate = ApiResponse<typeof api, "searchSymbols">["candidates"][number];
 
@@ -718,6 +1663,7 @@ const LOCAL_SYMBOLS: LocalSymbol[] = [
   localSym("A", "510050", "上证50ETF华夏", "ETF", "上交所", 100, ["上证50", "sz50"]),
   localSym("A", "159915", "创业板ETF易方达", "ETF", "深交所", 100, ["创业板", "cyb"]),
   localSym("A", "588000", "科创50ETF华夏", "ETF", "上交所", 100, ["科创50", "kc50"]),
+  localSym("A", "563360", "A500ETF华泰柏瑞", "ETF", "上交所", 100, ["中证A500", "A500", "a500etf"]),
   localSym("A", "512880", "证券ETF国泰", "ETF", "上交所", 100, ["证券", "zqetf"]),
   localSym("A", "600519", "贵州茅台", "股票", "上交所", 100, ["茅台", "gzmt"]),
   localSym("A", "000858", "五粮液", "股票", "深交所", 100, ["wly"]),
@@ -766,9 +1712,6 @@ const LOCAL_SYMBOLS: LocalSymbol[] = [
   localSym("US", "COST", "好市多", "股票", "纳斯达克", 1, ["hsd", "costco"]),
   localSym("US", "BABA", "阿里巴巴", "股票", "纽交所", 1, ["阿里", "albb"]),
 ];
-
-/** 聚焦空输入时展示的常用标的（最近选过 / 历史标的排在前面）。 */
-const COMMON_KEYS = ["US|VOO", "US|QQQM", "A|515450", "A|518880", "HK|00700", "HK|09988", "A|600519", "US|NVDA"];
 
 const RECENT_STORAGE_KEY = "symbol-search-recent-v1";
 
@@ -864,10 +1807,9 @@ function SymbolSearch({
   knownSymbols?: LocalSymbol[];
   placeholder: string;
 }) {
+  /* 打开抽屉 / 聚焦输入框时不默认展开常用列表（会挡住下方表单），
+     用户开始输入后才出联想候选，清空输入收起。 */
   const [open, setOpen] = useState(false);
-  /* 预填打开抽屉时输入框可能被自动聚焦：已填代码时不自动摊开候选遮住
-     名称/价格行，用户点按输入框或开始打字才打开。 */
-  const pointerFocusRef = useRef(false);
   const [highlight, setHighlight] = useState(0);
   const [recent, setRecent] = useState<Candidate[]>(() => loadRecentSymbols());
   const [slow, setSlow] = useState(false);
@@ -916,35 +1858,20 @@ function SymbolSearch({
       .map(({ c }) => c);
   }, [localIndex, trimmed]);
 
-  const commonCandidates = useMemo<Candidate[]>(() => {
-    const byKey = new Map(localIndex.map((c) => [`${c.market}|${c.symbol}`, c]));
-    const picked: Candidate[] = [];
-    const seen = new Set<string>();
-    const push = (c: Candidate | undefined) => {
-      if (!c) return;
-      const key = `${c.market}|${c.symbol}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      picked.push(c);
-    };
-    for (const c of knownSymbols ?? []) push(byKey.get(`${c.market}|${c.symbol}`) ?? c);
-    for (const c of recent) push(byKey.get(`${c.market}|${c.symbol}`) ?? c);
-    for (const key of COMMON_KEYS) push(byKey.get(key));
-    return picked.slice(0, 8);
-  }, [localIndex, knownSymbols, recent]);
-
   // 远程补充：跨三市场，缓存同关键词；queryKey 变化自动丢弃过期结果
   const query = useQuery({
     queryKey: ["symbolSearch", debounced.toLowerCase()],
     queryFn: () => api.searchSymbols({ query: debounced }),
     enabled: open && debounced.length >= 1,
     staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     gcTime: 10 * 60_000,
     retry: false,
   });
 
   const merged = useMemo<Candidate[]>(() => {
-    if (!trimmed) return commonCandidates;
+    if (!trimmed) return [];
     const byKey = new Map<string, Candidate>();
     for (const c of localCandidates) byKey.set(`${c.market}|${c.symbol}`, c);
     // 远程结果只在与当前输入对应时合并（防抖窗口内不串话）
@@ -959,7 +1886,7 @@ function SymbolSearch({
       }
     }
     return [...byKey.values()].slice(0, 10);
-  }, [trimmed, commonCandidates, localCandidates, debounced, query.data]);
+  }, [trimmed, localCandidates, debounced, query.data]);
 
   // 现价/涨跌/港股每手异步补全，不阻塞候选显示
   const enrichItems = useMemo(
@@ -975,6 +1902,8 @@ function SymbolSearch({
     queryFn: () => api.getCandidateQuotes({ items: enrichItems }),
     enabled: open && enrichItems.length > 0,
     staleTime: 30_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
   const candidates = useMemo<Candidate[]>(() => {
@@ -994,7 +1923,7 @@ function SymbolSearch({
     });
   }, [merged, enrichQuery.data]);
 
-  const showPanel = open && (trimmed.length >= 1 || candidates.length > 0);
+  const showPanel = open && trimmed.length >= 1;
   const remoteSettled = debounced === trimmed && !query.isFetching && query.data !== undefined;
   const searching = trimmed.length >= 1 && (debounced !== trimmed || query.isFetching);
 
@@ -1046,21 +1975,17 @@ function SymbolSearch({
           value={value}
           onChange={(e) => {
             onChange(e.target.value);
-            setOpen(true);
-          }}
-          onPointerDown={() => {
-            pointerFocusRef.current = true;
-          }}
-          onFocus={() => {
-            if (pointerFocusRef.current || !trimmed) setOpen(true);
+            /* 输入后才展开候选，清空收起 */
+            setOpen(e.target.value.trim().length >= 1);
           }}
           onBlur={() => {
-            pointerFocusRef.current = false;
             setTimeout(() => setOpen(false), 150);
           }}
           onKeyDown={(e) => {
+            // 拼音组合输入中：回车是确认拼音，不能拿来选候选/移动高亮
+            if ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229) return;
             if (!showPanel) {
-              if (e.key === "ArrowDown") {
+              if (e.key === "ArrowDown" && trimmed.length >= 1) {
                 e.preventDefault();
                 setOpen(true);
               }
@@ -1101,9 +2026,6 @@ function SymbolSearch({
           aria-label="标的候选"
           className="absolute left-0 right-0 top-full z-30 mt-1 max-h-80 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-lg"
         >
-          {!trimmed && candidates.length > 0 && (
-            <p className="px-3 pb-1 pt-2.5 text-[11px] font-medium text-[var(--dim)]">最近 / 常用标的</p>
-          )}
           {candidates.length === 0 ? (
             searching && !slow ? (
               <div className="px-3 py-3" aria-label="查询中">
@@ -1242,6 +2164,10 @@ interface ParsedTrade {
   /** 无单位裸数字，股还是元不确定，预览里让用户选。 */
   ambiguousBare: number | null;
   notes: string[];
+  /** 来自图片识别：即使标的没识别出来也显示确认卡标待确认，不隐藏。 */
+  fromImage?: boolean;
+  /** 图上明写了代码：直接锁定该标的，不给候选点选。 */
+  symbolLocked?: boolean;
 }
 
 interface QuickOverride {
@@ -1685,6 +2611,33 @@ interface QuickEnrichment {
   settled: boolean;
 }
 
+/** 候选显示名：中文简称优先，不用英文全称。本地索引有中文名的用本地名；
+    远程英文名含 A500 的统一显示「中证A500ETF」（563360 显示本地名
+    A500ETF华泰柏瑞）；其余无中文名只显示中文类别，不露英文。 */
+function candidateDisplayName(c: Candidate): string {
+  const local = LOCAL_SYMBOLS.find((s) => s.market === c.market && s.symbol === c.symbol);
+  if (local) return local.name;
+  if (/[一-鿿]/.test(c.name)) return c.name;
+  if (/a500/i.test(c.name)) return "中证A500ETF";
+  if (c.name === c.symbol) return c.name;
+  // 无中文名时不展示英文全称/片段，以中文类别 + 代码标识
+  return /etf|fund/i.test(c.name) || /etf|基金/i.test(c.type) ? "ETF标的" : "标的";
+}
+
+/** 候选合并：本地优先候选（如 A500 的 563360）排第一，远程结果补在后面，
+    同标的去重且名称换成中文简称。 */
+function mergeAlternatives(first: Candidate[], rest: Candidate[]): Candidate[] {
+  const seen = new Set<string>();
+  const out: Candidate[] = [];
+  for (const c of [...first, ...rest]) {
+    const key = `${c.market}|${c.symbol}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...c, name: candidateDisplayName(c) });
+  }
+  return out;
+}
+
 function resolveQuickTrade(
   parsed: ParsedTrade,
   override: QuickOverride,
@@ -1701,24 +2654,46 @@ function resolveQuickTrade(
   let candidate: Candidate | null = override.candidate ?? parsed.candidate;
   let alternatives: Candidate[] = parsed.alternatives;
   const remote = enrich?.candidates ?? [];
-  if (remote.length > 0) {
+  if (parsed.symbolLocked && candidate && !override.candidate) {
+    // 图上明写代码：直接锁定，远程只补名称/每手，不给候选
+    const exact = remote.find(
+      (c) => c.symbol.toUpperCase() === candidate?.symbol.toUpperCase() && c.market === candidate?.market,
+    );
+    if (exact) {
+      candidate = {
+        ...exact,
+        name: candidateDisplayName(exact),
+        lotSize: exact.lotSize ?? candidate.lotSize,
+      };
+    } else {
+      candidate = { ...candidate, name: candidateDisplayName(candidate) };
+    }
+    alternatives = [];
+  } else if (remote.length > 0) {
     if (candidate && parsed.symbolUnverified) {
       const exact = remote.find(
         (c) => c.symbol.toUpperCase() === candidate?.symbol.toUpperCase() && c.market === candidate?.market,
       );
-      if (exact) candidate = exact;
-      else if (alternatives.length === 0) alternatives = [candidate, ...remote.slice(0, 4)];
+      if (exact) candidate = { ...exact, name: candidateDisplayName(exact) };
+      else if (alternatives.length === 0)
+        alternatives = mergeAlternatives([candidate], remote.slice(0, 4));
     } else if (!candidate) {
       const known = remote.filter((c) => knownKeys.has(`${c.market}|${c.symbol}`));
-      if (remote.length === 1) candidate = remote[0] ?? null;
-      else if (known.length === 1) {
-        candidate = known[0] ?? null;
-        alternatives = remote;
+      if (alternatives.length > 0) {
+        // 本地优先候选（如名称含 A500 时的 563360）排第一，远程补后
+        alternatives = mergeAlternatives(alternatives, remote);
+      } else if (remote.length === 1) {
+        candidate = remote[0] ? { ...remote[0], name: candidateDisplayName(remote[0]) } : null;
+      } else if (known.length === 1) {
+        candidate = known[0] ? { ...known[0], name: candidateDisplayName(known[0]) } : null;
+        alternatives = mergeAlternatives([], remote);
         notes.push("多个匹配标的，已按你的持仓/历史识别，可点选切换");
       } else {
-        alternatives = remote;
+        alternatives = mergeAlternatives([], remote);
       }
     }
+  } else if (alternatives.length > 0) {
+    alternatives = mergeAlternatives(alternatives, []);
   }
   const searching = !!parsed.symbolQuery && !enrich?.settled && !override.candidate;
   if (!candidate) {
@@ -1827,30 +2802,208 @@ const QUICK_EXAMPLES = [
   "清仓QQQM",
 ];
 
+type RecognizedTrade = ApiResponse<typeof api, "recognizeTradeImage">["trades"][number];
+
+/** 图片识别结果转成与一句话解析相同的结构，走同一套预览确认卡：
+    识别不出的字段留空标待确认，不编造；代码待远程联想核实名称/市场。 */
+function parsedFromImage(t: RecognizedTrade, seq: number): ParsedTrade {
+  const notes: string[] = ["图片识别，请核对后再保存"];
+  if (t.note) notes.push(t.note);
+  const symbol = t.symbol?.trim().toUpperCase() ?? "";
+  let market: Market | null = t.market;
+  if (!market && symbol) {
+    if (/^\d{6}$/.test(symbol)) market = "A";
+    else if (/^0\d{4}$/.test(symbol)) market = "HK";
+    else if (/^[A-Z][A-Z0-9.]*$/.test(symbol)) market = "US";
+  }
+  const localHit = symbol
+    ? LOCAL_SYMBOLS.find((s) => s.symbol === symbol && (!market || s.market === market))
+    : undefined;
+  if (localHit && !market) market = localHit.market;
+  const candidate: Candidate | null =
+    symbol && market
+      ? {
+          market,
+          symbol,
+          name: localHit?.name || t.name?.trim() || symbol,
+          type: localHit?.type ?? "",
+          exchange: localHit?.exchange ?? "",
+          currency: MARKETS[market].currency,
+          lotSize: localHit?.lotSize ?? (market === "HK" ? null : MARKETS[market].defaultLot),
+          price: null,
+          changePct: null,
+        }
+      : null;
+  // 无代码但名称含 A500：563360 A500ETF华泰柏瑞必须进候选并排第一
+  const nameText = t.name?.trim() ?? "";
+  const a500Local = LOCAL_SYMBOLS.find((s) => s.symbol === "563360");
+  const alternatives: Candidate[] =
+    !candidate && /a500/i.test(nameText) && a500Local ? [{ ...a500Local }] : [];
+  if (!t.tradeDate) notes.push("图片未识别出日期，默认今天，请核对");
+  if (t.fee === null) notes.push("图片未识别出费用，按 0 计算，可改");
+  return {
+    raw: `图片识别#${seq}`,
+    side: t.side,
+    clearAll: false,
+    candidate,
+    alternatives,
+    symbolQuery: symbol || t.name?.trim() || null,
+    symbolUnverified: !!candidate,
+    symbolLocked: !!candidate,
+    price: t.price,
+    quantity: t.quantity,
+    amount: null,
+    lots: t.quantity === null ? t.lots : null,
+    fee: t.fee,
+    feePct: null,
+    tradeDate: t.tradeDate ?? todayStr(),
+    dateExplicit: !!t.tradeDate,
+    strategy: "",
+    emotion: "",
+    reason: "",
+    ambiguousBare: null,
+    notes,
+    fromImage: true,
+  };
+}
+
+/** 选图后压缩成 JPEG 再上传识别：长边压到 1800px，截图文字仍清晰，体积小。 */
+async function fileToJpegBase64(file: File): Promise<{ dataBase64: string; mimeType: string }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("这张图片打不开，换一张试试"));
+      el.src = url;
+    });
+    const scale = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const g = canvas.getContext("2d");
+    if (!g) throw new Error("图片处理失败，换一张试试");
+    g.fillStyle = "#ffffff";
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.88);
+    return { dataBase64: dataUrl.slice(dataUrl.indexOf(",") + 1), mimeType: "image/jpeg" };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 function QuickTradePanel({
   trades,
-  autoFocus,
+  focusNonce,
+  resetNonce,
+  inputTabIndex,
   saving,
   saveError,
   onSave,
   onToManual,
+  onContentChange,
+  pendingImageFiles,
+  onPendingImageFilesConsumed,
+  pendingText,
+  onPendingTextConsumed,
+  onTextChange,
 }: {
   trades: Trade[];
-  autoFocus: boolean;
+  /** 递增即聚焦输入框（点按同帧已同步 focus，这里是挂载/预填路径的兜底）。 */
+  focusNonce: number;
+  /** 递增即清空草稿（保存成功后），面板常驻 DOM 不卸载也不会重复保存。 */
+  resetNonce: number;
+  inputTabIndex: number;
   saving: boolean;
   saveError: string;
   onSave: (resolved: ResolvedTrade[]) => void;
   onToManual: (resolved: ResolvedTrade) => void;
+  /** 内容高度变化（确认卡出现/消失、识别状态、输入增高）时通知抽屉适度增高。 */
+  onContentChange?: () => void;
+  /** 底部输入条图片入口选好的截图：抽屉展开后直接识别，不用再点一次。 */
+  pendingImageFiles?: { nonce: number; files: File[] } | null;
+  /** 消费后清空父组件的待识别文件，关掉重开不会重复识别同一批截图。 */
+  onPendingImageFilesConsumed?: () => void;
+  /** 卡上方建议胶囊点选的示例句：填入输入框并保持键盘。 */
+  pendingText?: { nonce: number; text: string } | null;
+  onPendingTextConsumed?: () => void;
+  onTextChange?: (hasText: boolean) => void;
 }) {
   const [text, setText] = useState("");
+  /* 已提交文本：拼音组合输入期间只更新显示、不解析不查远程，
+     组合结束才提交解析，避免拼音字母触发预览跳动与无谓查询。 */
+  const [committedText, setCommittedText] = useState("");
+  const composingRef = useRef(false);
+  const saveLockRef = useRef(false);
+  const imageQueueRef = useRef<File[]>([]);
+  const imageBusyRef = useRef(false);
+  const [imageParsed, setImageParsed] = useState<ParsedTrade[]>([]);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [imageStatus, setImageStatus] = useState("");
+  const imageSeqRef = useRef(0);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [overrides, setOverrides] = useState<Record<string, QuickOverride>>({});
   const [enrichMap, setEnrichMap] = useState<Record<string, QuickEnrichment>>({});
   const requestedRef = useRef<Set<string>>(new Set());
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
+  const focusInputAtEnd = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const len = el.value.length;
+    try {
+      el.setSelectionRange(len, len);
+    } catch {
+      /* 部分浏览器对 textarea 选区受限时忽略 */
+    }
+  };
+
   useEffect(() => {
-    if (autoFocus) inputRef.current?.focus();
-  }, [autoFocus]);
+    if (focusNonce > 0) focusInputAtEnd();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusNonce]);
+
+  useEffect(() => {
+    if (resetNonce === 0) return;
+    setText("");
+    setCommittedText("");
+    composingRef.current = false;
+    saveLockRef.current = false;
+    setImageParsed([]);
+    setOverrides({});
+    setImageStatus("");
+  }, [resetNonce]);
+
+  useEffect(() => {
+    onTextChange?.(committedText.trim().length > 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [committedText]);
+
+  useEffect(() => {
+    if (!pendingText) return;
+    // 胶囊只在无草稿时可见；万一已有草稿，追加为新一段，绝不覆盖
+    const next = text.trim()
+      ? `${text.replace(/[；;\s]+$/, "")}；${pendingText.text}`
+      : pendingText.text;
+    setText(next);
+    setCommittedText(next);
+    requestAnimationFrame(focusInputAtEnd);
+    onPendingTextConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingText]);
+
+  // 输入框单行起步（48px），长文自动增高，上限 3 行后框内滚动。
+  // 用 layout effect 在绘制前量高，避免逐字输入时先塌后涨闪烁跳光标。
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const st = el.scrollTop;
+    el.style.height = "34px";
+    if (text) el.style.height = `${Math.min(Math.max(el.scrollHeight, 34), 96)}px`;
+    el.scrollTop = st;
+  }, [text]);
 
   const index = useMemo(() => buildLocalIndex(trades), [trades]);
   const knownKeys = useMemo(
@@ -1858,14 +3011,29 @@ function QuickTradePanel({
     [trades],
   );
   const holdings = useMemo(() => computePositions(trades).holdings, [trades]);
-  const segments = useMemo(() => splitQuickTrades(text), [text]);
+  const segments = useMemo(() => splitQuickTrades(committedText), [committedText]);
   const parsedList = useMemo(
-    () => segments.map((s) => parseOneTrade(s, index, knownKeys)),
-    [segments, index, knownKeys],
+    () => [...segments.map((s) => parseOneTrade(s, index, knownKeys)), ...imageParsed],
+    [segments, index, knownKeys, imageParsed],
   );
-  const overrideOf = (i: number, raw: string) => overrides[`${i}|${raw}`] ?? {};
-  const setOverride = (i: number, raw: string, patch: QuickOverride) =>
-    setOverrides((prev) => ({ ...prev, [`${i}|${raw}`]: { ...(prev[`${i}|${raw}`] ?? {}), ...patch } }));
+  /* 预览手改按段位存（图片段按识别序号），不按原文存：继续输入
+     改动原文时，手改的单价/股数/候选/方向不被冲掉。 */
+  const segKey = (i: number, parsed: ParsedTrade) =>
+    parsed.fromImage ? `img|${parsed.raw}` : `seg|${i}`;
+  const overrideOf = (i: number, parsed: ParsedTrade) => overrides[segKey(i, parsed)] ?? {};
+  const setOverride = (i: number, parsed: ParsedTrade, patch: QuickOverride) =>
+    setOverrides((prev) => ({
+      ...prev,
+      [segKey(i, parsed)]: { ...(prev[segKey(i, parsed)] ?? {}), ...patch },
+    }));
+  // 文本删空即清掉文本段手改，下一句从干净状态解析（图片段保留）
+  useEffect(() => {
+    if (committedText.trim()) return;
+    setOverrides((prev) => {
+      const kept = Object.fromEntries(Object.entries(prev).filter(([k]) => k.startsWith("img|")));
+      return Object.keys(kept).length === Object.keys(prev).length ? prev : kept;
+    });
+  }, [committedText]);
 
   const enrichOf = (parsed: ParsedTrade, override: QuickOverride): QuickEnrichment | undefined => {
     const byQuery = parsed.symbolQuery ? enrichMap[`q:${parsed.symbolQuery}`] : undefined;
@@ -1881,7 +3049,7 @@ function QuickTradePanel({
   };
 
   const resolvedList = parsedList.map((parsed, i) => {
-    const override = overrideOf(i, parsed.raw);
+    const override = overrideOf(i, parsed);
     const cand = override.candidate ?? parsed.candidate;
     const holding = cand
       ? holdings.find((h) => h.market === cand.market && h.symbol === cand.symbol)
@@ -1893,7 +3061,7 @@ function QuickTradePanel({
   useEffect(() => {
     const jobs: { key: string; run: () => Promise<QuickEnrichment> }[] = [];
     parsedList.forEach((parsed, i) => {
-      const override = overrideOf(i, parsed.raw);
+      const override = overrideOf(i, parsed);
       if (parsed.symbolQuery && !override.candidate) {
         const key = `q:${parsed.symbolQuery}`;
         if (!requestedRef.current.has(key)) {
@@ -1948,55 +3116,195 @@ function QuickTradePanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parsedList, overrides]);
 
-  const allReady = resolvedList.length > 0 && resolvedList.every((r) => r.ready);
+  // 输入过程中不弹确认卡：至少识别出标的（或有候选可点选）才显示预览确认卡；
+  // 只有方向词/不完整输入时只显示输入框和示例，不显示待确认卡与补齐按钮。
+  const visibleList = resolvedList
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => r.candidate !== null || r.alternatives.length > 0 || r.parsed.fromImage);
+  /* 保存只认看得见的预览卡：残留的半句（如只打了「买入」）没有卡片
+     可补，不该堵住图片识别等已就绪记录的保存。 */
+  const visibleResolved = visibleList.map(({ r }) => r);
+  const allReady = visibleResolved.length > 0 && visibleResolved.every((r) => r.ready);
+  useEffect(() => {
+    if (!saving) saveLockRef.current = false;
+  }, [saving]);
+  const trySave = () => {
+    // 箭头钮与确认钮连点/双击只落库一次（saving 状态更新前先上锁）
+    if (!allReady || saving || saveLockRef.current) return;
+    saveLockRef.current = true;
+    onSave(visibleResolved);
+  };
+
+  // 内容增减后通知抽屉重新量高（确认卡/识别状态/输入增高）
+  const visibleCount = visibleList.length;
+  useEffect(() => {
+    onContentChange?.();
+    // onContentChange 只触发抽屉量高，不参与依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleCount, imageStatus, imageBusy, committedText]);
+
+  const recognizeFiles = async (files: FileList | File[] | null) => {
+    const picked = files ? Array.from(files).slice(0, 4) : [];
+    // 立刻清掉文件框：识别失败/忙碌时重选同一张图也能再次触发
+    if (fileRef.current) fileRef.current.value = "";
+    if (picked.length === 0) return;
+    // 忙碌时排队而不是静默吞掉，连点选图逐批识别不重复不丢失
+    imageQueueRef.current.push(...picked);
+    if (imageBusyRef.current) {
+      setImageStatus("正在识别截图…");
+      return;
+    }
+    imageBusyRef.current = true;
+    setImageBusy(true);
+    setImageStatus("正在识别截图…");
+    let found = 0;
+    let failed = "";
+    try {
+      while (imageQueueRef.current.length > 0) {
+        const batch = imageQueueRef.current.splice(0, 4);
+        for (const file of batch) {
+          try {
+            const { dataBase64, mimeType } = await fileToJpegBase64(file);
+            const r = await api.recognizeTradeImage({ dataBase64, mimeType, today: todayStr() });
+            if (r.trades.length > 0) {
+              found += r.trades.length;
+              setImageParsed((prev) => [
+                ...prev,
+                ...r.trades.map((t) => parsedFromImage(t, ++imageSeqRef.current)),
+              ]);
+            }
+          } catch (e) {
+            // 单张失败不中断其余截图，最后如实汇总
+            failed = e instanceof Error ? e.message : "图片识别失败，换一张截图，或转手动填写";
+          }
+        }
+      }
+    } finally {
+      imageBusyRef.current = false;
+      setImageBusy(false);
+      if (fileRef.current) fileRef.current.value = "";
+      setImageStatus(
+        found > 0
+          ? `已识别 ${found} 笔，在下方确认卡核对后保存${failed ? "（有截图识别失败，可重试）" : ""}`
+          : failed || "没识别出成交记录，换一张清晰的成交截图，或转手动填写",
+      );
+    }
+  };
+
+  // 底部输入条选图后展开抽屉：同一批文件只识别一次
+  const handledImageNonceRef = useRef(0);
+  useEffect(() => {
+    if (!pendingImageFiles || handledImageNonceRef.current === pendingImageFiles.nonce) return;
+    handledImageNonceRef.current = pendingImageFiles.nonce;
+    const files = pendingImageFiles.files;
+    onPendingImageFilesConsumed?.();
+    void recognizeFiles(files);
+    // recognizeFiles 只读当次文件与 imageBusy，不参与依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingImageFiles]);
+
   const fieldCls =
     "w-full min-w-0 rounded-lg border bg-[var(--surface)] px-2 py-1.5 font-mono text-sm tabular-nums text-[var(--text)] outline-none transition focus:border-[#173763]/55 focus:shadow-[0_0_0_3px_rgba(23,55,99,0.12)] dark:focus:border-[#7aa2d6]/55";
 
   return (
     <section
+      data-quick-panel
       aria-label="一句话智能识别记交易"
-      className="mb-3 rounded-2xl border border-[#173763]/15 bg-[#eef3fa] p-3 dark:border-white/10 dark:bg-[#141c2a]"
+      className="flex flex-col"
     >
-      <div className="flex items-center gap-2">
-        <span className={`flex h-7 w-7 items-center justify-center rounded-lg text-white ${navyBg}`}>
-          <Sparkles size={15} />
-        </span>
-        <h3 className="text-sm font-semibold text-[var(--text)]">一句话记交易</h3>
-        <span className="text-xs text-[var(--dim)]">输入描述，AI 识别后确认保存</span>
+      {/* 咔皮式输入行：无下划线，输入与右下圆钮同一行，底对齐 */}
+      <div
+        className="flex items-end gap-1"
+        onClick={(e) => {
+          // 键盘收起后点输入行空白处重新聚焦（按钮/输入框本身不抢）
+          if ((e.target as HTMLElement).closest("button, input, textarea")) return;
+          focusInputAtEnd();
+        }}
+      >
+        <label className="sr-only" htmlFor="quick-trade-text">
+          一句话描述交易
+        </label>
+        <textarea
+          ref={inputRef}
+          id="quick-trade-text"
+          form=""
+          enterKeyHint="send"
+          autoComplete="off"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          tabIndex={inputTabIndex}
+          maxLength={2000}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            if (!composingRef.current && !(e.nativeEvent as InputEvent).isComposing)
+              setCommittedText(e.target.value);
+          }}
+          onCompositionStart={() => {
+            composingRef.current = true;
+          }}
+          onCompositionEnd={(e) => {
+            composingRef.current = false;
+            setText(e.currentTarget.value);
+            setCommittedText(e.currentTarget.value);
+          }}
+          onKeyDown={(e) => {
+            // 键盘「发送」= 确认记录；拼音组合中的回车只确认拼音
+            if (e.key !== "Enter" || e.shiftKey) return;
+            if ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229) return;
+            e.preventDefault();
+            trySave();
+          }}
+          placeholder="说一句，如：买入515450 10万"
+          rows={1}
+          className="min-h-[34px] w-full min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-0 py-[5px] text-base leading-6 text-[var(--text)] shadow-none outline-none [scrollbar-width:none] placeholder:text-[var(--dim)]/55 [&::-webkit-scrollbar]:hidden"
+        />
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          multiple
+          tabIndex={-1}
+          aria-label="选择成交截图"
+          className="hidden"
+          onChange={(e) => void recognizeFiles(e.target.files)}
+        />
+        <button
+          type="button"
+          aria-label="图片识别，选或拍成交截图"
+          disabled={imageBusy}
+          onClick={() => fileRef.current?.click()}
+          className="flex h-9 min-h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--dim)] transition active:scale-95 disabled:opacity-50"
+        >
+          {imageBusy ? <Loader2 size={19} className="animate-spin" /> : <Plus size={23} strokeWidth={1.8} />}
+        </button>
+        <button
+          type="button"
+          aria-label="确认记录"
+          disabled={!allReady || saving}
+          onClick={trySave}
+          className={`flex h-[34px] min-h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-white transition active:scale-95 ${
+            allReady && !saving ? "bg-[#4a73e8]" : "bg-[#b7c6f7] dark:bg-[#3d4f7d]"
+          }`}
+        >
+          {saving ? <Loader2 size={17} className="animate-spin" /> : <ArrowUp size={18} strokeWidth={2.4} />}
+        </button>
       </div>
-      <label className="sr-only" htmlFor="quick-trade-text">
-        一句话描述交易
-      </label>
-      <textarea
-        ref={inputRef}
-        id="quick-trade-text"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder="如：买入515450 10万，单价1.512（多笔用分号分隔）"
-        rows={2}
-        className="mt-2 w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[var(--text)] outline-none transition placeholder:text-[var(--dim)]/55 focus:border-[#173763]/55 focus:shadow-[0_0_0_3px_rgba(23,55,99,0.12)] dark:focus:border-[#7aa2d6]/55"
-      />
-      <div className="mt-2 flex flex-wrap gap-1.5" aria-label="示例">
-        {QUICK_EXAMPLES.map((ex) => (
-          <button
-            key={ex}
-            type="button"
-            onClick={() => setText(ex)}
-            className="min-h-8 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs text-[var(--dim)] transition active:scale-[0.97]"
-          >
-            {ex}
-          </button>
-        ))}
-      </div>
+      {imageStatus && (
+        <p role="status" className="mt-2 text-xs text-[var(--dim)]">
+          {imageStatus}
+        </p>
+      )}
 
-      {resolvedList.map((r, i) => {
-        const override = overrideOf(i, r.parsed.raw);
+      {visibleList.map(({ r, i }) => {
+        const override = overrideOf(i, r.parsed);
         const cand = r.candidate;
         const missingPrice = r.price === null || r.price <= 0;
         const missingQty = r.quantity === null || r.quantity <= 0;
         return (
           <article
-            key={`${i}|${r.parsed.raw}`}
+            key={segKey(i, r.parsed)}
             aria-label={`第 ${i + 1} 笔识别预览`}
             className="mt-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3"
           >
@@ -2041,21 +3349,21 @@ function QuickTradePanel({
               </div>
             </div>
 
-            {r.alternatives.length > 1 && (
+            {r.alternatives.length > 0 && (r.alternatives.length > 1 || !cand) && (
               <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="选择标的">
                 {r.alternatives.slice(0, 6).map((c) => (
                   <button
                     key={`${c.market}|${c.symbol}`}
                     type="button"
                     aria-pressed={cand?.market === c.market && cand?.symbol === c.symbol}
-                    onClick={() => setOverride(i, r.parsed.raw, { candidate: c })}
+                    onClick={() => setOverride(i, r.parsed, { candidate: c })}
                     className={`min-h-8 rounded-full px-2.5 py-1 text-xs transition active:scale-[0.97] ${
                       cand?.market === c.market && cand?.symbol === c.symbol
                         ? "bg-[#173763] font-medium text-white"
                         : "bg-[var(--surface-alt)] text-[var(--dim)]"
                     }`}
                   >
-                    {c.name} {c.symbol} · {MARKETS[c.market].label}
+                    {candidateDisplayName(c)} {c.symbol} · {MARKETS[c.market].label}
                   </button>
                 ))}
               </div>
@@ -2066,14 +3374,14 @@ function QuickTradePanel({
                 <span>「{fmtNum(r.parsed.ambiguousBare, 0)}」是股数还是金额？</span>
                 <button
                   type="button"
-                  onClick={() => setOverride(i, r.parsed.raw, { ambiguousAs: "shares" })}
+                  onClick={() => setOverride(i, r.parsed, { ambiguousAs: "shares" })}
                   className="min-h-8 rounded-full bg-[var(--surface-alt)] px-2.5 py-1 font-medium text-[var(--text)]"
                 >
                   {fmtNum(r.parsed.ambiguousBare, 0)} 股
                 </button>
                 <button
                   type="button"
-                  onClick={() => setOverride(i, r.parsed.raw, { ambiguousAs: "amount" })}
+                  onClick={() => setOverride(i, r.parsed, { ambiguousAs: "amount" })}
                   className="min-h-8 rounded-full bg-[var(--surface-alt)] px-2.5 py-1 font-medium text-[var(--text)]"
                 >
                   {fmtNum(r.parsed.ambiguousBare, 0)} 元
@@ -2091,7 +3399,7 @@ function QuickTradePanel({
                   id={`quick-price-${i}`}
                   aria-label={`第 ${i + 1} 笔单价`}
                   value={override.price ?? (r.price !== null ? String(r.price) : "")}
-                  onChange={(e) => setOverride(i, r.parsed.raw, { price: e.target.value })}
+                  onChange={(e) => setOverride(i, r.parsed, { price: e.target.value })}
                   placeholder="0.00"
                   inputMode="decimal"
                   className={`${fieldCls} ${missingPrice ? "border-[var(--warn)]" : "border-[var(--border)]"}`}
@@ -2106,7 +3414,7 @@ function QuickTradePanel({
                   id={`quick-qty-${i}`}
                   aria-label={`第 ${i + 1} 笔股数`}
                   value={override.quantity ?? (r.quantity !== null ? String(r.quantity) : "")}
-                  onChange={(e) => setOverride(i, r.parsed.raw, { quantity: e.target.value })}
+                  onChange={(e) => setOverride(i, r.parsed, { quantity: e.target.value })}
                   placeholder="股"
                   inputMode="decimal"
                   className={`${fieldCls} ${missingQty ? "border-[var(--warn)]" : "border-[var(--border)]"}`}
@@ -2121,7 +3429,7 @@ function QuickTradePanel({
                   aria-label={`第 ${i + 1} 笔交易日期`}
                   type="date"
                   value={r.tradeDate}
-                  onChange={(e) => setOverride(i, r.parsed.raw, { tradeDate: e.target.value })}
+                  onChange={(e) => setOverride(i, r.parsed, { tradeDate: e.target.value })}
                   className={`${fieldCls} border-[var(--border)]`}
                 />
               </div>
@@ -2134,7 +3442,7 @@ function QuickTradePanel({
                   id={`quick-fee-${i}`}
                   aria-label={`第 ${i + 1} 笔费用`}
                   value={override.fee ?? (r.fee ? String(r.fee) : "")}
-                  onChange={(e) => setOverride(i, r.parsed.raw, { fee: e.target.value })}
+                  onChange={(e) => setOverride(i, r.parsed, { fee: e.target.value })}
                   placeholder="0"
                   inputMode="decimal"
                   className={`${fieldCls} border-[var(--border)]`}
@@ -2171,7 +3479,7 @@ function QuickTradePanel({
                     key={s}
                     type="button"
                     aria-pressed={r.side === s}
-                    onClick={() => setOverride(i, r.parsed.raw, { side: s })}
+                    onClick={() => setOverride(i, r.parsed, { side: s })}
                     className={`min-h-8 px-3 py-1 text-xs font-medium ${
                       r.side === s
                         ? s === "buy"
@@ -2184,35 +3492,57 @@ function QuickTradePanel({
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onToManual(r);
-                  setText(segments.filter((_, j) => j !== i).join("；"));
-                }}
-                className="min-h-8 px-2 py-1 text-xs font-medium text-[#173763] dark:text-[#7aa2d6]"
-              >
-                转手动填写
-              </button>
+              <span className="flex items-center">
+                {r.parsed.fromImage && (
+                  <button
+                    type="button"
+                    aria-label={`移除第 ${i + 1} 笔图片识别结果`}
+                    onClick={() =>
+                      setImageParsed((prev) =>
+                        prev.filter((p) => p.raw !== r.parsed.raw),
+                      )
+                    }
+                    className="min-h-8 px-2 py-1 text-xs font-medium text-[var(--dim)]"
+                  >
+                    移除这笔
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToManual(r);
+                    if (r.parsed.fromImage)
+                      setImageParsed((prev) => prev.filter((p) => p.raw !== r.parsed.raw));
+                    else {
+                      const rest = segments.filter((_, j) => j !== i).join("；");
+                      setText(rest);
+                      setCommittedText(rest);
+                    }
+                  }}
+                  className="min-h-8 px-2 py-1 text-xs font-medium text-[#173763] dark:text-[#7aa2d6]"
+                >
+                  转手动填写
+                </button>
+              </span>
             </div>
           </article>
         );
       })}
 
-      {resolvedList.length > 0 && (
+      {visibleList.length > 0 && (
         <>
           <button
             type="button"
             disabled={!allReady || saving}
-            onClick={() => onSave(resolvedList)}
+            onClick={trySave}
             className={`mt-2.5 flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl text-sm font-semibold text-white transition active:scale-[0.99] disabled:opacity-40 ${navyBg}`}
           >
             <Check size={16} />
             {saving
               ? "保存中…"
               : allReady
-                ? resolvedList.length > 1
-                  ? `确认记录全部 ${resolvedList.length} 笔`
+                ? visibleResolved.length > 1
+                  ? `确认记录全部 ${visibleResolved.length} 笔`
                   : "确认记录这笔"
                 : "补齐待确认项后可保存"}
           </button>
@@ -2249,6 +3579,114 @@ interface Prefill {
 
 type Quote = State["quotes"][number];
 
+/* ---------- 同花顺式刷新：增量合并，只变数字 ----------
+   交易时段约 3 秒静默取价；合并时只替换价格/涨跌/昨收真正变化的
+   条目（更新时间按分钟推进，跟到当前分钟），没变的保留原对象、
+   全部没变返回原 Map，页面零重渲染；结构/滚动/抽屉/输入/选中态
+   不受影响。休市不取价并标休市；切后台停、回前台补一次；抽屉
+   打开或输入聚焦时暂停，关闭/失焦后立即补。手动按钮与下拉保留。 */
+
+/** 各市场常规交易时段（与服务端 isMarketOpen 同口径，不含节假日）。 */
+function isMarketOpenClient(market: Market, now = new Date()): boolean {
+  const tz = market === "US" ? "America/New_York" : "Asia/Shanghai";
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  const weekday = get("weekday");
+  if (weekday === "Sat" || weekday === "Sun") return false;
+  const mins = Number(get("hour")) * 60 + Number(get("minute"));
+  if (market === "A") return (mins >= 570 && mins < 690) || (mins >= 780 && mins < 900);
+  if (market === "HK") return (mins >= 570 && mins < 720) || (mins >= 780 && mins < 960);
+  return mins >= 570 && mins < 960;
+}
+
+/** 三市场开/休市状态；状态签名变化时才 setState，平时零重渲染。 */
+function useMarketStatus(): Record<Market, boolean> {
+  const read = (): Record<Market, boolean> => ({
+    A: isMarketOpenClient("A"),
+    HK: isMarketOpenClient("HK"),
+    US: isMarketOpenClient("US"),
+  });
+  const [status, setStatus] = useState<Record<Market, boolean>>(read);
+  useEffect(() => {
+    const t = setInterval(() => {
+      setStatus((prev) => {
+        const next = read();
+        return prev.A === next.A && prev.HK === next.HK && prev.US === next.US ? prev : next;
+      });
+    }, 15_000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return status;
+}
+
+function quoteKeyOf(q: { market: string; symbol: string }): string {
+  return `${q.market}|${q.symbol}`;
+}
+
+/**
+ * 增量合并报价：只替换真正变化的条目，没变返回原 Map（零重渲染）。
+ * 变化判定：新标的 / 手动价状态变化 / 价格·涨跌·昨收变化 /
+ * 更新时间推进到新的一分钟（「HH:MM 更新」跟到当前分钟）。
+ * 比现有条目更旧的来包（定时任务推送的旧快照）不回退显示。
+ * authoritative=true 为整包同步：手动价条目被删（恢复自动）时同步移除。
+ */
+function mergeQuotes(
+  prev: Map<string, Quote> | null,
+  incoming: Quote[],
+  authoritative = false,
+): Map<string, Quote> {
+  if (prev === null) return new Map(incoming.map((q) => [quoteKeyOf(q), q]));
+  let next: Map<string, Quote> | null = null;
+  for (const q of incoming) {
+    const key = quoteKeyOf(q);
+    const old = prev.get(key);
+    if (!old) {
+      next ??= new Map(prev);
+      next.set(key, q);
+      continue;
+    }
+    if (old === q) continue;
+    const oldTs = new Date(old.updatedAt).getTime();
+    const newTs = new Date(q.updatedAt).getTime();
+    const changed =
+      old.isManual !== q.isManual ||
+      old.currentPrice !== q.currentPrice ||
+      old.changePct !== q.changePct ||
+      old.prevClose !== q.prevClose ||
+      Math.floor(newTs / 60_000) > Math.floor(oldTs / 60_000);
+    // 更旧的来包不回退（手动价状态变化除外，须即时生效）
+    if (changed && (newTs >= oldTs || old.isManual !== q.isManual)) {
+      next ??= new Map(prev);
+      next.set(key, q);
+    }
+  }
+  if (authoritative) {
+    for (const [key, q] of prev) {
+      if (q.isManual && !incoming.some((d) => quoteKeyOf(d) === key)) {
+        next ??= new Map(prev);
+        next.delete(key);
+      }
+    }
+  }
+  return next ?? prev;
+}
+
+/** 抽屉（底部弹层）打开或输入聚焦时暂停报价更新；全屏详情页不暂停。 */
+function isQuotePaused(): boolean {
+  const el = document.activeElement as HTMLElement | null;
+  const typing =
+    !!el &&
+    (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+  return typing || !!document.querySelector('[role="dialog"]:not([data-fullscreen])');
+}
+
 /* 首屏秒开：上次数据缓存本地，打开先渲染缓存、后台拉新无感替换，
    不再白屏/骨架等 getState。缓存只在本机浏览器。 */
 const STATE_CACHE_KEY = "gu-piao-state-cache-v1";
@@ -2262,6 +3700,7 @@ function loadCachedState(): { at: number; data: State } | null {
     if (!Array.isArray(d.plans)) d.plans = [];
     if (!Array.isArray(d.profiles)) d.profiles = [];
     if (!Array.isArray(d.dividends)) d.dividends = [];
+    if (!Array.isArray(d.watchlist)) d.watchlist = [];
     if (!d.cycleTags || typeof d.cycleTags !== "object") d.cycleTags = {};
     for (const q of d.quotes) q.prevClose = q.prevClose ?? null;
     for (const p of d.profiles) p.note = p.note ?? "";
@@ -2290,9 +3729,10 @@ function loadCachedState(): { at: number; data: State } | null {
   }
 }
 
-/* 非持仓标签页 memo：行情轮询只更新报价时不重渲染指导/记录/复盘页 */
+/* 非持仓标签页 memo：报价更新时不重渲染指导/记录/复盘页 */
 const GuideTabMemo = memo(GuideTab);
 const TradesTabMemo = memo(TradesTab);
+const HoldingsTabMemo = memo(HoldingsTab);
 const ReviewTabMemo = memo(ReviewTab);
 
 export function App() {
@@ -2301,15 +3741,18 @@ export function App() {
   const [editTradeRequest, setEditTradeRequest] = useState<{ id: number; nonce: number } | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const [refreshFailures, setRefreshFailures] = useState<Set<string>>(new Set());
-  const [lastRefreshAt, setLastRefreshAt] = useState<string | null>(null);
   const [cached] = useState(loadCachedState);
   const state = useQuery({
     queryKey: ["state"],
     queryFn: () => api.getState({}),
     initialData: cached?.data,
     initialDataUpdatedAt: cached?.at,
-    staleTime: 10_000,
+    // 整包数据不因过期/切前台/重连自动重拉；现价走同花顺式增量轮询
+    // 单独合并（见 mergeQuotes），不整页刷新
+    staleTime: Infinity,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchOnMount: false,
   });
   const data = state.data;
   const queryClient = useQueryClient();
@@ -2331,93 +3774,228 @@ export function App() {
     () => computePositions(data?.trades ?? []),
     [data?.trades],
   );
+  /* 显示报价层（同花顺式增量）：整包数据（getState/定时任务推送）与
+     轮询结果都经 mergeQuotes 增量合并——只变变化的数字，没变零渲染；
+     抽屉打开/输入聚焦时暂停合并，关闭/失焦后补齐。 */
+  const [displayQuotes, setDisplayQuotes] = useState<Map<string, Quote> | null>(null);
+  const dataRef = useRef<State | undefined>(undefined);
+  dataRef.current = data;
+  useEffect(() => {
+    if (!data) return;
+    if (isQuotePaused()) return; // 暂停中：等关闭/失焦时统一补齐
+    setDisplayQuotes((prev) => mergeQuotes(prev, data.quotes, true));
+  }, [data]);
   const quoteMap = useMemo(() => {
+    if (displayQuotes) return displayQuotes;
     const m = new Map<string, Quote>();
-    for (const q of data?.quotes ?? []) m.set(`${q.market}|${q.symbol}`, q);
+    for (const q of data?.quotes ?? []) m.set(quoteKeyOf(q), q);
     return m;
-  }, [data?.quotes]);
+  }, [data?.quotes, displayQuotes]);
 
   const openHoldings = useMemo(() => holdings.filter((h) => h.quantity !== 0), [holdings]);
   const openKeys = openHoldings.map((h) => h.key).sort().join(",");
-  const anyOpenMarket = openHoldings.some((h) => isMarketOpen(h.market));
+  const heldMarkets = useMemo(
+    () => [...new Set(openHoldings.map((h) => h.market))],
+    // openKeys 变化才重算持仓市场集合
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [openKeys],
+  );
+  const marketStatus = useMarketStatus();
+  const anyHeldMarketOpen = heldMarkets.some((m) => marketStatus[m]);
 
-  /* 全自动现价：打开即取、持仓变化即取；交易时段 30 秒轮询、非交易时段 5 分钟；
-     页面切后台暂停，回前台立即刷新。手工价由服务端跳过，不会被覆盖。 */
+  /* 现价刷新（同花顺式）：交易时段约 4 秒静默增量取价，只更新变化的
+     价格/涨跌/市值/盈亏数字，无转圈、无闪动、无跳动；价格没变零渲染；
+     切后台停、回前台补一次；休市不取价；抽屉/输入暂停、关闭后补；
+     手动按钮与下拉刷新保留。手工价服务端跳过，不会被覆盖。 */
   const refreshInFlightRef = useRef(false);
+  const pendingManualRef = useRef(false);
   const refreshIconRef = useRef<HTMLSpanElement>(null);
-  const doRefreshRef = useRef<(force: boolean) => Promise<void>>(async () => {});
-  doRefreshRef.current = async (force: boolean) => {
-    if (refreshInFlightRef.current || !openKeys) return;
+  const doRefreshRef = useRef<(force: boolean, manual?: boolean, poll?: boolean) => Promise<void>>(
+    async () => {},
+  );
+  doRefreshRef.current = async (force: boolean, manual = false, poll = false) => {
+    if (!openKeys) return;
+    if (refreshInFlightRef.current) {
+      if (manual) pendingManualRef.current = true;
+      return;
+    }
     refreshInFlightRef.current = true;
-    // 转圈直接改 DOM class，不触发整页重渲染
-    refreshIconRef.current?.classList.add("animate-spin");
     try {
-      const r = await api.refreshQuotes({ force });
+      const r = await api.refreshQuotes({ force, poll });
       setRefreshFailures((prev) => {
         const next = new Set(r.failed);
         return prev.size === next.size && [...next].every((k) => prev.has(k)) ? prev : next;
       });
-      setLastRefreshAt((prev) =>
-        prev && prev.slice(0, 16) === r.fetchedAt.slice(0, 16) ? prev : r.fetchedAt,
-      );
       if (r.alertsSent > 0 || r.alertsFailed > 0) {
         // 提醒已发送/失败：刷新整包数据更新档位「已提醒」状态与日志
         void queryClient.invalidateQueries({ queryKey: ["state"] });
       }
       if (r.quotes.length > 0) {
-        // 只合并报价数字，不重拉整包数据；价格没变则不触发重渲染
+        // 增量合并进缓存：全部没变（同分钟内价格未动）原样返回、零重渲染
         queryClient.setQueryData<State>(["state"], (old) => {
           if (!old) return old;
-          const byKey = new Map(old.quotes.map((q) => [`${q.market}|${q.symbol}`, q]));
-          let changed = false;
-          for (const q of r.quotes) {
-            const prev = byKey.get(`${q.market}|${q.symbol}`);
-            if (!prev || prev.currentPrice !== q.currentPrice || prev.changePct !== q.changePct) {
-              changed = true;
-            }
-            byKey.set(`${q.market}|${q.symbol}`, q);
-          }
-          return changed ? { ...old, quotes: [...byKey.values()] } : old;
+          const merged = mergeQuotes(
+            new Map(old.quotes.map((q) => [quoteKeyOf(q), q])),
+            r.quotes,
+          );
+          const changed =
+            merged.size !== old.quotes.length ||
+            old.quotes.some((q) => merged.get(quoteKeyOf(q)) !== q);
+          return changed ? { ...old, quotes: [...merged.values()] } : old;
         });
+        // 显示层同步增量合并；抽屉/输入暂停中则等关闭后补齐
+        if (!isQuotePaused()) {
+          setDisplayQuotes((prev) => mergeQuotes(prev, r.quotes));
+        }
       }
     } catch {
-      // 取价失败保留上次价格，持仓行小字标注，不打扰
-      setRefreshFailures(new Set(openKeys.split(",")));
+      // 取价失败保留上次价格，持仓行小字标注，不打扰；集合没变不重渲染
+      if (!poll) {
+        setRefreshFailures((prev) => {
+          const next = new Set(openKeys.split(","));
+          return prev.size === next.size && [...next].every((k) => prev.has(k)) ? prev : next;
+        });
+      }
     } finally {
       refreshInFlightRef.current = false;
-      refreshIconRef.current?.classList.remove("animate-spin");
+      if (pendingManualRef.current) {
+        pendingManualRef.current = false;
+        void doRefreshRef.current(true, true);
+      }
     }
   };
 
-  // 首刷不阻塞首屏：报价还新（45 秒内）跳过，交给轮询；否则等首屏画完再刷
-  const quotesFreshRef = useRef(false);
-  quotesFreshRef.current =
-    openHoldings.length > 0 &&
-    openHoldings.every((h) => {
-      const q = quoteMap.get(h.key);
-      return q !== undefined && (q.isManual || Date.now() - new Date(q.updatedAt).getTime() < 45_000);
-    });
-  useEffect(() => {
-    if (!openKeys || quotesFreshRef.current) return;
-    const t = setTimeout(() => void doRefreshRef.current(true), 600);
-    return () => clearTimeout(t);
-  }, [openKeys]);
-
+  /* 轮询主循环：打开/持仓变化先补一次；交易时段每 3 秒取价（上次
+     完成后再排下一次，不重叠）；暂停时 1 秒探一次（不取价不渲染）；
+     休市 30 秒探一次等开盘；切后台停、回前台立即补一次。 */
   useEffect(() => {
     if (!openKeys) return;
-    const intervalMs = anyOpenMarket ? 30_000 : 5 * 60_000;
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void doRefreshRef.current(false);
-    }, intervalMs);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void doRefreshRef.current(true);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const anyOpen = () => heldMarkets.some((m) => isMarketOpenClient(m));
+    const schedule = (ms: number) => {
+      if (stopped) return;
+      timer = setTimeout(() => void tick(), ms);
     };
-    document.addEventListener("visibilitychange", onVisible);
+    const tick = async () => {
+      if (stopped || document.visibilityState !== "visible") return;
+      if (isQuotePaused()) {
+        schedule(1000);
+        return;
+      }
+      if (!anyOpen()) {
+        schedule(30_000);
+        return;
+      }
+      await doRefreshRef.current(false, false, true);
+      schedule(3000);
+    };
+    // 打开页面/持仓变化补一次（休市时服务端降频：快照新则跳过）
+    void (async () => {
+      if (document.visibilityState === "visible" && !isQuotePaused()) {
+        await doRefreshRef.current(false, false, anyOpen());
+      }
+      schedule(anyOpen() ? 3000 : 30_000);
+    })();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        if (timer) clearTimeout(timer);
+        void (async () => {
+          if (!isQuotePaused()) await doRefreshRef.current(false, false, anyOpen());
+          schedule(anyOpen() ? 3000 : 30_000);
+        })();
+      } else if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [openKeys, anyOpenMarket]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openKeys]);
+
+  /* 抽屉关闭/输入失焦后立即补齐显示并补取一次价 */
+  useEffect(() => {
+    let wasPaused = isQuotePaused();
+    const check = () => {
+      const paused = isQuotePaused();
+      if (wasPaused && !paused) {
+        const d = dataRef.current;
+        if (d) setDisplayQuotes((prev) => mergeQuotes(prev, d.quotes, true));
+        if (
+          document.visibilityState === "visible" &&
+          heldMarkets.some((m) => isMarketOpenClient(m))
+        ) {
+          void doRefreshRef.current(false, false, true);
+        }
+      }
+      wasPaused = paused;
+    };
+    const observer = new MutationObserver(check);
+    observer.observe(document.body, { childList: true, subtree: true });
+    const onFocusOut = () => setTimeout(check, 0);
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("focusout", onFocusOut);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openKeys]);
+
+  /* 下拉刷新（同花顺式）：页面顶部下拉松开触发手动刷新，浮层指示不推挤布局 */
+  const [pullState, setPullState] = useState<{ dy: number; refreshing: boolean } | null>(null);
+  useEffect(() => {
+    let startY = 0;
+    let startX = 0;
+    let pulling = false;
+    const onStart = (e: TouchEvent) => {
+      pulling = false;
+      if (e.touches.length !== 1 || window.scrollY > 0) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const t = e.touches[0];
+      if (!t) return;
+      startY = t.clientY;
+      startX = t.clientX;
+      pulling = true;
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!pulling || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (!t) return;
+      const dy = t.clientY - startY;
+      const dx = Math.abs(t.clientX - startX);
+      if (dy <= 0 || dx > dy) {
+        setPullState((prev) => (prev && !prev.refreshing ? null : prev));
+        return;
+      }
+      setPullState({ dy: Math.min(dy, 110), refreshing: false });
+    };
+    const onEnd = () => {
+      if (!pulling) return;
+      pulling = false;
+      setPullState((prev) => {
+        if (prev && prev.dy >= 72 && !prev.refreshing) {
+          void doRefreshRef.current(true, true).finally(() => setPullState(null));
+          return { dy: 72, refreshing: true };
+        }
+        return null;
+      });
+    };
+    document.addEventListener("touchstart", onStart, { passive: true });
+    document.addEventListener("touchmove", onMove, { passive: true });
+    document.addEventListener("touchend", onEnd, { passive: true });
+    document.addEventListener("touchcancel", onEnd, { passive: true });
+    return () => {
+      document.removeEventListener("touchstart", onStart);
+      document.removeEventListener("touchmove", onMove);
+      document.removeEventListener("touchend", onEnd);
+      document.removeEventListener("touchcancel", onEnd);
+    };
+  }, []);
 
   const summary = useMemo(() => {
     return MARKET_KEYS.map((market) => {
@@ -2461,9 +4039,12 @@ export function App() {
     });
     setTab("trades");
   }, []);
-  const handleRestoreAuto = useCallback(() => void doRefreshRef.current(true), []);
+  const handleRestoreAuto = useCallback(() => void doRefreshRef.current(true, true), []);
   const handleCheckAlerts = useCallback(async () => {
     const r = await api.refreshQuotes({ force: true });
+    if (r.quotes.length > 0) {
+      setDisplayQuotes((prev) => mergeQuotes(prev, r.quotes));
+    }
     await queryClient.invalidateQueries({ queryKey: ["state"] });
     return { alertsSent: r.alertsSent, alertsFailed: r.alertsFailed };
   }, [queryClient]);
@@ -2477,6 +4058,19 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      {/* 下拉刷新指示：浮层显示，不推挤页面布局 */}
+      {pullState && (
+        <div
+          aria-hidden
+          className="pointer-events-none fixed inset-x-0 top-0 z-50 flex justify-center"
+          style={{ transform: `translateY(${Math.max(0, pullState.dy - 36)}px)` }}
+        >
+          <span className="mt-safe flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--dim)] shadow-md ring-1 ring-[var(--border)]">
+            <RefreshCw size={12} className={pullState.refreshing ? "animate-spin" : undefined} />
+            {pullState.refreshing ? "刷新中" : pullState.dy >= 72 ? "松开刷新" : "下拉刷新"}
+          </span>
+        </div>
+      )}
       <div className="mx-auto w-full max-w-5xl px-4 pb-16">
         {/* 顶部汇总：A股、港股、美股三张深蓝卡始终完整显示，空市场也显示零值 */}
         <section aria-label="持仓盈亏总览" className="pt-safe">
@@ -2499,7 +4093,12 @@ export function App() {
                           {MARKETS[x.market].currency}
                         </span>
                       </span>
-                      <span className="shrink-0 text-xs tabular-nums text-white/60">
+                      <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-white/60">
+                        {x.openCount > 0 && !marketStatus[x.market] && (
+                          <span className="rounded-full bg-white/12 px-1.5 py-0.5 text-[10px] leading-none text-white/70">
+                            休市
+                          </span>
+                        )}
                         {x.openCount} 只持仓
                       </span>
                     </div>
@@ -2534,7 +4133,9 @@ export function App() {
             <div className="mt-1.5 flex items-center justify-between gap-2 px-1 text-[11px] text-[var(--dim)]">
               <span className="min-w-0 leading-relaxed">
                 {openHoldings.length > 0
-                  ? `现价自动更新${lastRefreshAt ? ` · ${fmtClock(lastRefreshAt)}` : ""} · ${anyOpenMarket ? "交易时段每 30 秒" : "非交易时段每 5 分钟"}`
+                  ? anyHeldMarketOpen
+                    ? "交易时段现价自动更新，只变数字不刷页面；下拉或点右侧按钮手动刷新"
+                    : "休市中，现价为最近价；下拉或点右侧按钮手动刷新"
                   : "三种货币分开统计，不做汇率换算"}
               </span>
               <span className="flex shrink-0 items-center gap-1">
@@ -2543,7 +4144,13 @@ export function App() {
                     type="button"
                     aria-label="立即刷新现价"
                     className="-my-2 flex h-11 w-11 items-center justify-center rounded-full text-[var(--dim)] transition active:scale-95"
-                    onClick={() => void doRefreshRef.current(true)}
+                    onClick={() => {
+                      // 手动刷新时图标转圈
+                      refreshIconRef.current?.classList.add("animate-spin");
+                      void doRefreshRef.current(true, true).finally(() =>
+                        refreshIconRef.current?.classList.remove("animate-spin"),
+                      );
+                    }}
                   >
                     <span ref={refreshIconRef} className="inline-flex"><RefreshCw size={14} /></span>
                   </button>
@@ -2561,7 +4168,7 @@ export function App() {
             </div>
             {showInfo && (
               <p className="mt-1 text-[11px] leading-relaxed text-[var(--dim)]">
-                市值与未实现盈亏按自动获取的现价计算（新浪财经，Yahoo Finance 备用）；交易时段每 30 秒、非交易时段每 5 分钟自动更新，手动改过的价格不会被覆盖。三种货币分开统计，不做汇率换算。
+                市值与未实现盈亏按现价计算（新浪财经，Yahoo Finance 备用）；交易时段现价每几秒静默更新，只变数字不刷页面，休市不取价并标休市；切后台停、回前台补一次，抽屉打开或输入时暂停；手动改过的价格不会被覆盖。三种货币分开统计，不做汇率换算。
               </p>
             )}
           </div>
@@ -2613,6 +4220,7 @@ export function App() {
         {data && tab === "guide" && (
           <GuideTabMemo
             trades={data.trades}
+            watchlist={data.watchlist}
             checklist={data.checklist}
             calcDefaults={data.calcDefaults}
             onPrefill={handlePrefill}
@@ -2627,7 +4235,7 @@ export function App() {
           />
         )}
         {data && tab === "holdings" && (
-          <HoldingsTab
+          <HoldingsTabMemo
             trades={data.trades}
             holdings={holdings}
             quoteMap={quoteMap}
@@ -2671,11 +4279,13 @@ export function App() {
 
 function GuideTab({
   trades,
+  watchlist,
   checklist,
   calcDefaults,
   onPrefill,
 }: {
   trades: Trade[];
+  watchlist: State["watchlist"];
   checklist: State["checklist"];
   calcDefaults: State["calcDefaults"];
   onPrefill: (p: Prefill) => void;
@@ -2766,7 +4376,10 @@ function GuideTab({
 
   return (
     <div className="mt-2 space-y-5">
-      <StockPrinciplesCard />
+      <div className="space-y-3">
+        <StockPrinciplesCard />
+        <WatchlistCard items={watchlist} knownSymbols={knownCandidates(trades)} />
+      </div>
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4" aria-label="交易前检查清单">
         <SectionTitle
@@ -3364,13 +4977,250 @@ function TradesTab({
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Candidate | null>(null);
   const [showForm, setShowForm] = useState(false);
+  /* 抽屉收起动画：先平滑滑下再卸载，重置动作延到动画结束，
+     避免内容在收起途中突变；打开时取消未完成的收起。 */
+  const [closingForm, setClosingForm] = useState(false);
+  /* 输入条与输入卡是同一个元素（entry shell）：关闭时是底部胶囊条，
+     打开时变形展开为卡片，底边逐帧贴键盘顶边一起升降；关闭逆向
+     收回胶囊条。shellH 是卡片目标高，变形由 CSS 过渡完成。 */
+  const entryOpen = showForm && !closingForm;
+  const shellRef = useRef<HTMLDivElement>(null);
+  const shellWrapRef = useRef<HTMLDivElement>(null);
+  const [shellH, setShellHState] = useState(56);
+  const shellHRef = useRef(56);
+  /* 高度目标变化 ≤2px 不重启过渡：逐字输入反复量高时卡片不抖 */
+  const setShellH = (h: number) => {
+    if (Math.abs(h - shellHRef.current) <= 2) return;
+    shellHRef.current = h;
+    setShellHState(h);
+  };
+  /* 打开会话序号：保存中关闭又重开新草稿时，旧保存的成功回调
+     不得关掉/清掉新草稿。每次 openForm 递增。 */
+  const entrySessionRef = useRef(0);
+  const submitLockRef = useRef(false);
+  const undoLockRef = useRef(false);
+  const quickSavedSigRef = useRef<Set<string>>(new Set());
+  /** AI 卡上次量得的内容高：点条时同步用作展开目标，变形与键盘同帧启动。 */
+  const lastAiHRef = useRef(114);
+  const [quickHasText, setQuickHasText] = useState(false);
+  const [pendingQuickText, setPendingQuickText] = useState<{ nonce: number; text: string } | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openForm = (targetH?: number) => {
+    entrySessionRef.current += 1;
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = null;
+    // 目标高在点按同一帧定好：高度过渡与键盘升起同速同曲线一起出来，
+    // 不等挂载后量高再二次启动过渡。
+    if (targetH !== undefined) setShellH(targetH);
+    else if (!closingForm) setShellH(lastAiHRef.current);
+    setClosingForm(false);
+    setShowForm(true);
+  };
+  const closeForm = (cleanup?: () => void) => {
+    if (closeTimerRef.current) return;
+    // 先收键盘，卡片与键盘同步下滑，不跳动
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    setClosingForm(true);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setShowForm(false);
+      setClosingForm(false);
+      cleanup?.();
+    }, 260);
+  };
   // 记一笔抽屉分段：默认 AI 一句话模式（不摊开手动表单），切到手动才显示原表单
   const [entryMode, setEntryMode] = useState<"ai" | "manual">("ai");
-  const [focusQuick, setFocusQuick] = useState(false);
+  const [focusNonce, setFocusNonce] = useState(0);
+  const [quickResetNonce, setQuickResetNonce] = useState(0);
+  /* 底部常驻输入条（咔皮记账式）：点条展开 AI 卡片并聚焦贴键盘，
+     图片图标直接选图识别，「手动」展开手动表单；关闭时卡片收回、
+     输入条同步滑回。选图在条上完成（保留用户手势），文件交给面板识别。 */
+  const [pendingImageFiles, setPendingImageFiles] = useState<{ nonce: number; files: File[] } | null>(null);
+  const barFileRef = useRef<HTMLInputElement>(null);
   const [quickSaveError, setQuickSaveError] = useState("");
   const [quickSaved, setQuickSaved] = useState<{ ids: number[]; label: string } | null>(null);
   const priceTouchedRef = useRef(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  /* iOS 键盘附件条（^ v 完成）按页面全部表单字段算：AI 模式打开时
+     手动表单已从 DOM 移除，其余输入框 tabIndex=-1 隔离，只剩一句话
+     输入框一个可聚焦字段。原值存 ref，关闭/切手动时恢复。 */
+  const tabRestoreRef = useRef<Map<HTMLElement, number>>(new Map());
+  const isolateOtherInputs = () => {
+    document
+      .querySelectorAll<HTMLElement>("input, textarea, select")
+      .forEach((el) => {
+        if (el.id === "quick-trade-text" || el.closest("[data-quick-panel]")) return;
+        if (!tabRestoreRef.current.has(el)) tabRestoreRef.current.set(el, el.tabIndex);
+        el.tabIndex = -1;
+      });
+  };
+  const restoreOtherInputs = () => {
+    tabRestoreRef.current.forEach((v, el) => {
+      el.tabIndex = v;
+    });
+    tabRestoreRef.current.clear();
+  };
+  /* 点按同帧同步聚焦：面板常驻 DOM，点条的 click 处理里先隔离其他
+     输入框、解除 inert/hidden，再直接 focus——键盘与卡片变形在同一
+     帧启动一起升起，不等 React 渲染后的 effect。 */
+  const focusQuickSync = () => {
+    isolateOtherInputs();
+    document.getElementById("quick-panel-wrap")?.classList.remove("hidden");
+    shellRef.current?.querySelector("form")?.removeAttribute("inert");
+    const el = document.getElementById("quick-trade-text") as HTMLTextAreaElement | null;
+    if (el) {
+      el.tabIndex = 0;
+      el.focus({ preventScroll: true });
+      const len = el.value.length;
+      try {
+        el.setSelectionRange(len, len);
+      } catch {
+        /* 忽略选区受限 */
+      }
+    }
+  };
+  const openEntry = (mode: "ai" | "manual", focusAi = mode === "ai") => {
+    setEditingId(null);
+    setSelected(null);
+    priceTouchedRef.current = false;
+    setForm(emptyForm());
+    setSellLimit(null);
+    setFormError("");
+    setQuickSaveError("");
+    setEntryMode(mode);
+    if (focusAi) setFocusNonce((n) => n + 1);
+    // 不重置 quickHasText：草稿关闭后保留，胶囊显隐须与草稿一致，
+    // 否则重开时胶囊误显、点选会覆盖已有草稿
+    openForm(mode === "ai" ? lastAiHRef.current : Math.round(window.innerHeight * 0.85));
+  };
+
+  /* 卡片目标高：手动填写 / 编辑展开到约 85% 视口高，字段打开即
+     直接可见不折叠，提交按钮吸底在滚动区之外。AI 模式贴合内容高
+     （上限 78% 视口），确认卡出现增高、消失回落。键盘在时高度
+     不超过可视区，底边贴键盘由下方逐帧跟随负责。 */
+  const drawerMeasureRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!showForm) return;
+    const shell = shellRef.current;
+    if (!shell) return;
+    let lockedWidth = window.innerWidth;
+    let baseVh = window.innerHeight;
+    const isManual = editingId !== null || entryMode === "manual";
+    const measure = () => {
+      const vv = window.visualViewport;
+      const inset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      // AI 卡贴合内容高、不随键盘升降改高（底边贴键盘整体升降）；
+      // 手动长表单才按可视区封顶，且只在键盘停稳后量，避免逐帧改目标。
+      // 键盘打开时 AI 卡也封顶到可视区内：预览卡增高不把顶边/输入行推出屏幕
+      const cap = vv && inset > 0 ? Math.max(240, Math.round(vv.height - 14)) : Infinity;
+      let target: number;
+      if (isManual) {
+        target = Math.round(baseVh * 0.85);
+      } else {
+        // AI：按面板自然内容高量（子元素高+间距，不受拉伸影响），
+        // 高度贴合内容不留空白，确认卡出现时增高、消失时回落，
+        // 高度变化走 shell 的过渡，与键盘升降同一曲线。
+        const head = shell.querySelector<HTMLElement>("[data-drawer-head]");
+        const panel = shell.querySelector<HTMLElement>("[data-quick-panel]");
+        let natural = 0;
+        if (panel) {
+          const cs = getComputedStyle(panel);
+          natural += parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + 2;
+          for (const child of Array.from(panel.children)) {
+            const el = child as HTMLElement;
+            natural += el.getBoundingClientRect().height + parseFloat(getComputedStyle(el).marginTop || "0");
+          }
+        }
+        target = Math.round(
+          Math.min(
+            Math.max((head?.getBoundingClientRect().height ?? 0) + 10 + natural + 32, 112),
+            Math.round(baseVh * 0.78),
+          ),
+        );
+        if (target <= 220) lastAiHRef.current = target;
+      }
+      setShellH(Math.min(target, cap));
+    };
+    drawerMeasureRef.current = () => requestAnimationFrame(measure);
+    measure();
+    const panel = shell.querySelector<HTMLElement>("[data-quick-panel]");
+    const ro = panel ? new ResizeObserver(() => measure()) : null;
+    if (panel && ro) ro.observe(panel);
+    const onResize = () => {
+      if (window.innerWidth !== lockedWidth) {
+        lockedWidth = window.innerWidth;
+        baseVh = window.innerHeight;
+      }
+      measure();
+    };
+    window.addEventListener("resize", onResize);
+    // 键盘升降途中不改高：停稳 280ms 后再量一次（手动表单封顶用）
+    let vvTimer: ReturnType<typeof setTimeout> | null = null;
+    const onVvResize = () => {
+      if (vvTimer) clearTimeout(vvTimer);
+      vvTimer = setTimeout(measure, 280);
+    };
+    window.visualViewport?.addEventListener("resize", onVvResize);
+    return () => {
+      drawerMeasureRef.current = null;
+      ro?.disconnect();
+      if (vvTimer) clearTimeout(vvTimer);
+      window.removeEventListener("resize", onResize);
+      window.visualViewport?.removeEventListener("resize", onVvResize);
+    };
+  }, [showForm, entryMode, editingId]);
+
+  /* 键盘跟随：打开/关闭期间逐帧把 shell 底边钉在可视区底边（键盘
+     顶边）上并重叠 1px 防发丝缝，紧贴一起升降，无间隙、无跳变。先按
+     visualViewport 推算位移，再用实际 rect 校正——iOS 上 fixed 元素
+     本身可能已随可视区移动，校正可消除双重位移造成的悬空。 */
+  useEffect(() => {
+    if (!showForm) return;
+    const wrap = shellWrapRef.current;
+    const shell = shellRef.current;
+    if (!wrap || !shell) return;
+    if (closingForm) {
+      // 关闭：位移交给与键盘同速同曲线的过渡，卡与键盘一起落下
+      // 收回底部条，不再逐帧钉底边（否则与边距/安全区过渡打架跳动）。
+      wrap.style.transition = "transform 250ms ease-out";
+      wrap.style.transform = "";
+      return () => {
+        wrap.style.transition = "";
+      };
+    }
+    wrap.style.transition = "";
+    let raf = 0;
+    let lastTy: number | null = null;
+    const tick = () => {
+      const vv = window.visualViewport;
+      if (vv) {
+        // 目标底边 = 可视区底边（键盘顶边）上方 10px 悬浮间距；以
+        // 实际 rect 逐帧校正位移，消除 iOS fixed 随可视区移动的双重
+        // 位移，卡与键盘一起升降、间距恒定。位移只向上（键盘收起时
+        // 回到安全区静置位，不被推进 Home 指示条区）。
+        const diff = vv.offsetTop + vv.height - 10 - shell.getBoundingClientRect().bottom;
+        if (Math.abs(diff) > 0.5) {
+          const ty = Math.min(0, (lastTy ?? 0) + diff);
+          if (ty !== lastTy) {
+            lastTy = ty;
+            wrap.style.transform = Math.abs(ty) < 0.5 ? "" : `translateY(${ty}px)`;
+          }
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+    };
+  }, [showForm, closingForm]);
+  /* AI 卡打开期间保持其他输入框隔离；关闭或切手动恢复原 tabIndex。 */
+  useEffect(() => {
+    if (!entryOpen || editingId !== null || entryMode !== "ai") return;
+    isolateOtherInputs();
+    return () => restoreOtherInputs();
+    // isolate/restore 只读写 ref 与 DOM
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryOpen, editingId, entryMode]);
   /* 持仓菜单「卖出」的持仓上限：仅当表单仍是该标的卖出时生效，
      提供「全部清仓」快捷并校验数量不超持仓。 */
   const [sellLimit, setSellLimit] = useState<{
@@ -3381,7 +5231,7 @@ function TradesTab({
 
   useEffect(() => {
     if (prefill) {
-      setShowForm(true);
+      openForm(prefill.resetNotice ? lastAiHRef.current : Math.round(window.innerHeight * 0.85));
       setEditingId(null);
       setFormError("");
       priceTouchedRef.current = prefill.price !== "";
@@ -3394,7 +5244,7 @@ function TradesTab({
       if (prefill.resetNotice) {
         // 空市场「记一笔」：进 AI 一句话模式，不摊开手动表单
         setEntryMode("ai");
-        setFocusQuick(true);
+        setFocusNonce((n) => n + 1);
         setForm({ ...emptyForm(), market: prefill.market, side: "buy" });
         setNotice("");
       } else {
@@ -3464,7 +5314,7 @@ function TradesTab({
   };
 
   const save = useMutation({
-    mutationFn: async (args: TradeForm & { id: number | null }) => {
+    mutationFn: async (args: TradeForm & { id: number | null; session: number }) => {
       const payload = {
         market: args.market,
         side: args.side,
@@ -3481,25 +5331,36 @@ function TradesTab({
       if (args.id !== null) return api.updateTrade({ id: args.id, ...payload });
       return api.addTrade(payload);
     },
-    onSuccess: () => {
+    onSuccess: (_data, args) => {
+      submitLockRef.current = false;
       invalidate();
-      setShowForm(false);
-      setNotice(editingId !== null ? "已保存修改。" : "已记下一笔。");
-      setEditingId(null);
-      setSelected(null);
-      setSellLimit(null);
-      priceTouchedRef.current = false;
-      setForm((f) => ({ ...emptyForm(), market: f.market, tradeDate: f.tradeDate }));
+      // 保存期间已关闭并重开新草稿：只刷新数据，不关卡不清草稿
+      if (args.session !== entrySessionRef.current) return;
+      const wasEditing = editingId !== null;
+      closeForm(() => {
+        setNotice(wasEditing ? "已保存修改。" : "已记下一笔。");
+        setEditingId(null);
+        setSelected(null);
+        setSellLimit(null);
+        priceTouchedRef.current = false;
+        setForm((f) => ({ ...emptyForm(), market: f.market, tradeDate: f.tradeDate }));
+      });
     },
-    onError: (e) => setFormError(`保存失败：${e.message}`),
+    onError: (e, args) => {
+      submitLockRef.current = false;
+      if (args.session === entrySessionRef.current) setFormError(`保存失败：${e.message}`);
+    },
   });
 
   // 一句话识别确认保存：逐笔落库，成功后关抽屉并给可撤销提示
   const saveQuick = useMutation({
-    mutationFn: async (resolvedList: ResolvedTrade[]) => {
+    mutationFn: async (vars: { list: ResolvedTrade[]; session: number }) => {
       const ids: number[] = [];
-      for (const r of resolvedList) {
+      for (const [idx, r] of vars.list.entries()) {
         if (!r.candidate || !r.side || r.price === null || r.quantity === null) continue;
+        // 部分保存失败后重试：已落库的笔跳过，不重复记录
+        const sig = `${idx}|${r.candidate.market}|${r.candidate.symbol}|${r.side}|${r.price}|${r.quantity}|${r.fee}|${r.tradeDate}`;
+        if (quickSavedSigRef.current.has(sig)) continue;
         const created = await api.addTrade({
           market: r.candidate.market,
           side: r.side,
@@ -3513,15 +5374,21 @@ function TradesTab({
           strategy: r.parsed.strategy,
           emotion: r.parsed.emotion,
         });
+        quickSavedSigRef.current.add(sig);
         ids.push(created.id);
       }
       return ids;
     },
-    onSuccess: (ids, resolvedList) => {
+    onSuccess: (ids, vars) => {
+      const resolvedList = vars.list;
       invalidate();
       setQuickSaveError("");
-      setShowForm(false);
-      setFocusQuick(false);
+      quickSavedSigRef.current.clear();
+      // 保存期间已重开新草稿：不关卡、不清新草稿，撤销提示照常给
+      if (vars.session === entrySessionRef.current) {
+        closeForm();
+        setQuickResetNonce((n) => n + 1);
+      }
       const first = resolvedList[0];
       const label =
         resolvedList.length > 1
@@ -3543,11 +5410,15 @@ function TradesTab({
       for (const id of ids) await api.deleteTrade({ id });
     },
     onSuccess: () => {
+      undoLockRef.current = false;
       invalidate();
       setQuickSaved(null);
       setNotice("已撤销刚才记录的交易。");
     },
-    onError: (e) => setNotice(`撤销失败：${e.message}`),
+    onError: (e) => {
+      undoLockRef.current = false;
+      setNotice(`撤销失败：${e.message}`);
+    },
   });
 
   // 识别结果转手动表单：已识别字段预填，未识别的在表单里补
@@ -3623,6 +5494,7 @@ function TradesTab({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (save.isPending || submitLockRef.current) return;
     setFormError("");
     if (!form.symbol.trim()) return setFormError("请填写标的代码，或输入名称从候选里选择。");
     if (/[\u4e00-\u9fff]/.test(form.symbol.trim()))
@@ -3642,7 +5514,8 @@ function TradesTab({
     const fee = parseNum(form.fee);
     if (form.fee.trim() !== "" && (fee === null || fee < 0)) return setFormError("费用不能为负数。");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(form.tradeDate)) return setFormError("请选择交易日期。");
-    save.mutate({ ...form, id: editingId });
+    submitLockRef.current = true;
+    save.mutate({ ...form, id: editingId, session: entrySessionRef.current });
   };
 
   const startEdit = (t: Trade) => {
@@ -3665,7 +5538,7 @@ function TradesTab({
       emotion: t.emotion,
     });
     setFormError("");
-    setShowForm(true);
+    openForm(Math.round(window.innerHeight * 0.85));
   };
 
   // 从自动复盘明细跳过来编辑某笔
@@ -3746,282 +5619,449 @@ function TradesTab({
           : "";
 
   return (
-    <div className="mt-2">
-      {showForm && (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center" role="dialog" aria-modal="true" aria-label={editingId !== null ? "编辑交易记录" : "记一笔交易"}>
-          <button type="button" aria-label="关闭表单" className="absolute inset-0 cursor-default" onClick={() => setShowForm(false)} />
-          <form
-            ref={formRef}
-            onSubmit={submit}
-            className="sheet-up relative max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl bg-[var(--surface)] p-4 pb-safe sm:rounded-3xl"
+    <div className="mt-2 pb-24">
+      {/* 遮罩：随卡片展开淡入，关闭淡出 */}
+      <div
+        aria-hidden
+        onClick={() =>
+          closeForm(() => {
+            setEditingId(null);
+            setSelected(null);
+            priceTouchedRef.current = false;
+            setForm(emptyForm());
+            setSellLimit(null);
+          })
+        }
+        className="fixed inset-0 z-30 bg-black/35 transition-opacity duration-[250ms] ease-out"
+        style={{
+          opacity: entryOpen ? 1 : 0,
+          pointerEvents: entryOpen ? "auto" : "none",
+          backdropFilter: showForm ? "blur(7px)" : undefined,
+          WebkitBackdropFilter: showForm ? "blur(7px)" : undefined,
+        }}
+      />
+      {/* 输入条 ⇄ 输入卡：同一个元素变形。关闭时是底部胶囊条，点开后
+          高度/宽度/圆角连续过渡为卡片，底边逐帧贴键盘一起升降；
+          关闭逆向收回胶囊条。条面与卡面在壳内交叉淡入。 */}
+      <div
+        ref={shellWrapRef}
+        className="pb-safe fixed inset-x-0 bottom-0 z-40 flex flex-col items-center justify-end transition-[padding-bottom] duration-[250ms] ease-out will-change-transform"
+        style={{ paddingBottom: entryOpen ? 0 : undefined }}
+      >
+        {/* 卡上方建议胶囊（咔皮式）：与卡、键盘同乘一位移一起升降；
+            输入后淡出但占位保留，卡位不跳。 */}
+        {showForm && editingId === null && entryMode === "ai" && (
+          <div
+            aria-label="示例"
+            className="mb-2.5 flex w-[min(576px,calc(100%-24px))] flex-col items-start gap-2 pl-1.5 transition-[opacity,transform] duration-[250ms] ease-out"
+            style={{
+              opacity: entryOpen && !quickHasText ? 1 : 0,
+              transform: entryOpen && !quickHasText ? "none" : "translateY(6px)",
+              pointerEvents: entryOpen && !quickHasText ? "auto" : "none",
+            }}
           >
-        <SectionTitle
-          icon={<Plus size={18} />}
-          extra={
-            (
+            {QUICK_EXAMPLES.slice(0, 3).map((ex, i) => (
               <button
+                key={ex}
                 type="button"
-                aria-label="关闭交易表单"
-                className="inline-flex min-h-9 items-center gap-1 whitespace-nowrap px-2 text-sm text-[var(--dim)]"
+                aria-label={`填入示例：${ex}`}
                 onClick={() => {
-                  setEditingId(null);
-                  setSelected(null);
-                  priceTouchedRef.current = false;
-                  setForm(emptyForm());
-                  setSellLimit(null);
-                  setShowForm(false);
+                  focusQuickSync();
+                  setPendingQuickText({ nonce: Date.now(), text: ex });
                 }}
+                style={{ animationDelay: `${60 + i * 45}ms` }}
+                className="entry-pill-in flex h-[30px] min-h-[30px] items-center whitespace-nowrap rounded-full bg-[var(--surface)] px-3 text-[13px] text-[var(--text)] shadow-[0_4px_14px_rgba(0,0,0,0.16)] transition active:scale-[0.97]"
               >
-                <X size={15} /> 关闭
+                {ex.split(/[， ]/)[0]}
               </button>
-            )
+            ))}
+          </div>
+        )}
+        <div
+          ref={shellRef}
+          role={showForm ? "dialog" : undefined}
+          aria-modal={showForm || undefined}
+          aria-label={showForm ? (editingId !== null ? "编辑交易记录" : "记一笔交易") : undefined}
+          className="entry-shell relative overflow-hidden border shadow-[0_12px_34px_-10px_rgba(0,0,0,0.35)] transition-[height,width,border-radius,margin-bottom,background-color,border-color] duration-[250ms] ease-out"
+          style={{
+            height: entryOpen ? shellH : 56,
+            width: entryOpen ? "min(576px, calc(100% - 24px))" : "min(576px, calc(100% - 32px))",
+            // 咔皮式悬浮白卡：左右内缩 12、四角圆角 24、距键盘 10
+            borderRadius: entryOpen ? 24 : 999,
+            borderColor: entryOpen ? "transparent" : "var(--border)",
+            marginBottom: entryOpen ? 10 : 12,
+            backgroundColor: entryOpen
+              ? "var(--surface)"
+              : "color-mix(in srgb, var(--surface) 72%, transparent)",
+            backdropFilter: "blur(18px) saturate(1.4)",
+            WebkitBackdropFilter: "blur(18px) saturate(1.4)",
+          }}
+        >
+      <div
+        aria-hidden={entryOpen}
+        className="entry-face absolute inset-0 flex items-center gap-1 p-1.5 transition-opacity duration-150"
+        style={{ opacity: entryOpen ? 0 : 1, pointerEvents: entryOpen ? "none" : "auto" }}
+      >
+        <button
+          type="button"
+          aria-label="说一句记交易，打开 AI 记一笔"
+          tabIndex={entryOpen ? -1 : 0}
+          onClick={() => { focusQuickSync(); openEntry("ai"); }}
+          className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-full py-1 pl-1.5 pr-2 text-left transition active:scale-[0.99]"
+        >
+          <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white ${navyBg}`}>
+            <Sparkles size={16} />
+          </span>
+          <span className="min-w-0 flex-1 truncate text-[15px] text-[var(--dim)]">说一句记交易…</span>
+        </button>
+        <button
+          type="button"
+          aria-label="图片识别，选或拍成交截图"
+          tabIndex={entryOpen ? -1 : 0}
+          onClick={() => barFileRef.current?.click()}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#173763] transition active:scale-95 active:bg-[#173763]/[0.08] dark:text-[#a9c4e8] dark:active:bg-[#7aa2d6]/15"
+        >
+          <ImagePlus size={21} />
+        </button>
+        <input
+          ref={barFileRef}
+          type="file"
+          accept="image/*"
+          multiple
+          tabIndex={-1}
+          aria-label="选择成交截图识别"
+          className="hidden"
+          onChange={(e) => {
+            const files = e.target.files ? Array.from(e.target.files).slice(0, 4) : [];
+            e.target.value = "";
+            if (files.length === 0) return;
+            setPendingImageFiles({ nonce: Date.now(), files });
+            openEntry("ai", false);
+          }}
+        />
+        <button
+          type="button"
+          aria-label="手动填写交易"
+          tabIndex={entryOpen ? -1 : 0}
+          onClick={(e) => { e.currentTarget.blur(); openEntry("manual"); }}
+          className="flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#173763]/[0.08] px-3.5 text-sm font-medium text-[#173763] transition active:scale-[0.97] dark:bg-[#7aa2d6]/15 dark:text-[#a9c4e8]"
+        >
+          <NotebookPen size={15} /> 手动
+        </button>
+      </div>
+      <form
+        onSubmit={submit}
+        onFocus={(e) => {
+          // 键盘弹出时整框上移贴键盘（高度不变），再滚抽屉内部内容区，
+          // 把聚焦的输入框带到键盘上方可见处
+          const el = e.target as HTMLElement;
+          if (
+            !(el instanceof HTMLInputElement) &&
+            !(el instanceof HTMLTextAreaElement) &&
+            !(el instanceof HTMLSelectElement)
+          )
+            return;
+          const reveal = () => {
+            if (document.activeElement !== el) return;
+            const scroller = shellRef.current?.querySelector<HTMLElement>("[data-drawer-scroll]");
+            if (!scroller) return;
+            const vv = window.visualViewport;
+            const visibleBottom = (vv ? vv.offsetTop + vv.height : window.innerHeight) - 12;
+            const rect = el.getBoundingClientRect();
+            if (rect.bottom > visibleBottom) {
+              scroller.scrollBy({ top: rect.bottom - visibleBottom + 12, behavior: "smooth" });
+            }
+          };
+          window.setTimeout(reveal, 320);
+          window.setTimeout(reveal, 700);
+        }}
+        inert={!entryOpen}
+        aria-hidden={!entryOpen}
+        className="entry-face absolute inset-0 flex h-full w-full flex-col px-[18px] pb-4 pt-4 transition-opacity duration-150"
+        style={{
+          opacity: entryOpen ? 1 : 0,
+          pointerEvents: entryOpen ? "auto" : "none",
+        }}
+      >
+    <div data-drawer-head className="mb-2.5 flex h-9 shrink-0 items-center justify-between">
+      <h2 className="text-[15px] font-semibold text-[var(--text)]">
+        {editingId !== null ? "编辑这笔交易" : "记一笔"}
+      </h2>
+      <div className="flex items-center gap-1">
+        {editingId === null && (
+          <button
+            type="button"
+            tabIndex={entryOpen ? 0 : -1}
+            aria-label={entryMode === "ai" ? "切换到手动填写" : "切换到 AI 记一笔"}
+            onClick={() => {
+              const next = entryMode === "ai" ? "manual" : "ai";
+              if (next === "ai") {
+                focusQuickSync();
+                setFocusNonce((n) => n + 1);
+              } else {
+                (document.getElementById("quick-trade-text") as HTMLTextAreaElement | null)?.blur();
+              }
+              setEntryMode(next);
+            }}
+            className="flex h-9 min-h-9 items-center gap-1 whitespace-nowrap px-1.5 text-[13px] text-[var(--dim)] transition active:scale-[0.97]"
+          >
+            <ArrowLeftRight size={14} />
+            {entryMode === "ai" ? "手动填写" : "AI记一笔"}
+          </button>
+        )}
+        <button
+          type="button"
+          tabIndex={entryOpen ? 0 : -1}
+          aria-label="关闭交易表单"
+          className="flex h-9 min-h-9 w-9 items-center justify-center text-[var(--dim)] transition active:scale-95"
+          onClick={() =>
+            closeForm(() => {
+              setEditingId(null);
+              setSelected(null);
+              priceTouchedRef.current = false;
+              setForm(emptyForm());
+              setSellLimit(null);
+            })
           }
         >
-          {editingId !== null ? "编辑这笔交易" : "记一笔交易"}
-        </SectionTitle>
+          <X size={18} />
+        </button>
+      </div>
+    </div>
 
-        {editingId === null && (
-          <div
-            className="mb-3 flex rounded-xl bg-[var(--surface-alt)] p-1"
-            role="group"
-            aria-label="记录方式"
+    {/* 手动抽屉展开约 85% 视口高，字段打开即见；AI 贴合内容高。
+        键盘弹出整框上移贴键盘；提交按钮在滚动区外吸底，不遮挡字段 */}
+    <div
+      data-drawer-scroll
+      className={`min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] ${
+        editingId === null && entryMode === "ai" ? "" : "pb-4"
+      }`}
+    >
+    {/* AI 模式：只显示一句话输入 + 预览卡，手动字段一律不出现；
+        切到手动时面板隐藏保留已输入文字，切回不丢 */}
+    {editingId === null && (
+      <div id="quick-panel-wrap" className={entryMode === "ai" ? "entry-panel-in" : "hidden"}>
+        <QuickTradePanel
+          trades={trades}
+          focusNonce={focusNonce}
+          resetNonce={quickResetNonce}
+          inputTabIndex={entryOpen && entryMode === "ai" ? 0 : -1}
+          saving={saveQuick.isPending}
+          saveError={quickSaveError}
+          onSave={(resolvedList) =>
+            saveQuick.mutate({ list: resolvedList, session: entrySessionRef.current })
+          }
+          onToManual={quickToManual}
+          onContentChange={() => drawerMeasureRef.current?.()}
+          pendingImageFiles={pendingImageFiles}
+          onPendingImageFilesConsumed={() => setPendingImageFiles(null)}
+          pendingText={pendingQuickText}
+          onPendingTextConsumed={() => setPendingQuickText(null)}
+          onTextChange={setQuickHasText}
+        />
+        {notice && (
+          <p role="status" className="mt-1 text-xs text-[var(--dim)]">
+            {notice}
+          </p>
+        )}
+      </div>
+    )}
+
+    {showForm && (editingId !== null || entryMode === "manual") && (
+    <div className="entry-panel-in">
+    <div className="grid grid-cols-2 gap-2">
+      <MarketPicker value={form.market} onChange={(m) => { set({ market: m }); setSelected(null); }} ariaLabel="交易市场" />
+      <div className="flex rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] p-0.5" role="group" aria-label="买入或卖出">
+        {(
+          [
+            ["buy", "买入"],
+            ["sell", "卖出"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={form.side === key}
+            onClick={() => set({ side: key })}
+            className={`flex-1 rounded-md px-2 py-1.5 text-sm font-medium ${
+              form.side === key
+                ? key === "buy"
+                  ? "bg-[var(--up)] text-white"
+                  : "bg-[var(--down)] text-white"
+                : "text-[var(--dim)]"
+            }`}
           >
-            {(
-              [
-                ["ai", "AI记一笔"],
-                ["manual", "手动填写"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={entryMode === key}
-                onClick={() => {
-                  setEntryMode(key);
-                  if (key === "ai") setFocusQuick(true);
-                }}
-                className={`flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg text-sm transition active:scale-[0.98] ${
-                  entryMode === key
-                    ? "bg-[var(--surface)] font-semibold text-[var(--text)] shadow-sm"
-                    : "font-medium text-[var(--dim)]"
-                }`}
-              >
-                {key === "ai" && <Sparkles size={15} />}
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
 
-        {/* AI 模式：只显示一句话输入 + 预览卡，手动字段一律不出现；
-            切到手动时面板隐藏保留已输入文字，切回不丢 */}
-        {editingId === null && (
-          <div className={entryMode === "ai" ? "" : "hidden"}>
-            <QuickTradePanel
-              trades={trades}
-              autoFocus={focusQuick && entryMode === "ai"}
-              saving={saveQuick.isPending}
-              saveError={quickSaveError}
-              onSave={(resolvedList) => saveQuick.mutate(resolvedList)}
-              onToManual={quickToManual}
-            />
-            {notice && (
-              <p role="status" className="mt-1 text-xs text-[var(--dim)]">
-                {notice}
-              </p>
-            )}
-          </div>
-        )}
+    <div className="mt-3">
+      <SymbolSearch
+        id="trade-symbol"
+        label="标的（输入代码 / 名称 / 拼音联动查询）*"
+        value={form.symbol}
+        onChange={(v) => {
+          set({ symbol: v });
+          if (selected && v.trim().toUpperCase() !== selected.symbol) setSelected(null);
+        }}
+        onSelect={pickSymbol}
+        onEnrich={enrichSymbol}
+        knownSymbols={knownCandidates(trades)}
+        placeholder="如 腾讯、00700、515450、红利低波、VOO、txkg"
+      />
+      {selected && <SelectedChip c={selected} extra="名称、市场、货币已自动带入" />}
+    </div>
 
-        {(editingId !== null || entryMode === "manual") && (
-        <>
-        <div className="grid grid-cols-2 gap-2">
-          <MarketPicker value={form.market} onChange={(m) => { set({ market: m }); setSelected(null); }} ariaLabel="交易市场" />
-          <div className="flex rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] p-0.5" role="group" aria-label="买入或卖出">
-            {(
-              [
-                ["buy", "买入"],
-                ["sell", "卖出"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={form.side === key}
-                onClick={() => set({ side: key })}
-                className={`flex-1 rounded-md px-2 py-1.5 text-sm font-medium ${
-                  form.side === key
-                    ? key === "buy"
-                      ? "bg-[var(--up)] text-white"
-                      : "bg-[var(--down)] text-white"
-                    : "text-[var(--dim)]"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="mt-3">
-          <SymbolSearch
-            id="trade-symbol"
-            label="标的（输入代码 / 名称 / 拼音联动查询）*"
-            value={form.symbol}
-            onChange={(v) => {
-              set({ symbol: v });
-              if (selected && v.trim().toUpperCase() !== selected.symbol) setSelected(null);
-            }}
-            onSelect={pickSymbol}
-            onEnrich={enrichSymbol}
-            knownSymbols={knownCandidates(trades)}
-            placeholder="如 腾讯、00700、515450、红利低波、VOO、txkg"
-          />
-          {selected && <SelectedChip c={selected} extra="名称、市场、货币已自动带入" />}
-        </div>
-
-        <div className="mt-3 grid grid-cols-2 gap-3">
-          <div>
-            <label className={labelCls} htmlFor="trade-name">股票名称（选中后自动带入，可改）</label>
-            <input
-              {...FIELDS.addTrade.name}
-              id="trade-name"
-              value={form.name}
-              onChange={(e) => set({ name: e.target.value })}
-              placeholder="如 贵州茅台"
-              className={inputCls}
-            />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="trade-price">成交价（{MARKETS[form.market].currency}）*</label>
-            <input
-              id="trade-price"
-              value={form.price}
-              onChange={(e) => {
-                priceTouchedRef.current = true;
-                set({ price: e.target.value });
-              }}
-              placeholder="0.00"
-              inputMode="decimal"
-              className={`${inputCls} font-mono tabular-nums`}
-            />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="trade-quantity">数量（股）*</label>
-            <input
-              id="trade-quantity"
-              value={form.quantity}
-              onChange={(e) => set({ quantity: e.target.value })}
-              placeholder={form.market === "A" ? "100 的整数倍" : "股数"}
-              inputMode="decimal"
-              className={`${inputCls} font-mono tabular-nums`}
-            />
-            {activeSellLimit && (
-              <div className="mt-1.5 flex items-center justify-between gap-2">
-                <span className="whitespace-nowrap text-xs tabular-nums text-[var(--dim)]">
-                  当前持仓 {fmtNum(activeSellLimit.quantity, 4)} 股
-                </span>
-                <button
-                  type="button"
-                  aria-label="全部清仓，填满持仓股数"
-                  className="min-h-8 shrink-0 whitespace-nowrap rounded-full bg-[#173763]/[0.08] px-3 text-xs font-medium text-[#173763] transition active:scale-[0.97] dark:bg-[#7aa2d6]/15 dark:text-[#a9c4e8]"
-                  onClick={() => set({ quantity: String(activeSellLimit.quantity) })}
-                >
-                  全部清仓
-                </button>
-              </div>
-            )}
-            {activeSellLimit && qtyNum !== null && qtyNum > activeSellLimit.quantity + 1e-9 && (
-              <p role="alert" className="mt-1 text-xs text-[var(--warn)]">
-                超过当前持仓 {fmtNum(activeSellLimit.quantity, 4)} 股，请改小数量。
-              </p>
-            )}
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="trade-fee">费用（佣金+税费）</label>
-            <input
-              id="trade-fee"
-              value={form.fee}
-              onChange={(e) => set({ fee: e.target.value })}
-              placeholder="0"
-              inputMode="decimal"
-              className={`${inputCls} font-mono tabular-nums`}
-            />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="trade-date">交易日期 *</label>
-            <input
-              id="trade-date"
-              type="date"
-              value={form.tradeDate}
-              onChange={(e) => set({ tradeDate: e.target.value })}
-              className={`${inputCls} font-mono`}
-            />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="trade-strategy">策略标签</label>
-            <input
-              {...FIELDS.addTrade.strategy}
-              id="trade-strategy"
-              value={form.strategy}
-              onChange={(e) => set({ strategy: e.target.value })}
-              placeholder="如 趋势突破"
-              list="strategy-suggestions"
-              className={inputCls}
-            />
-            <datalist id="strategy-suggestions">
-              {STRATEGY_SUGGESTIONS.map((s) => (
-                <option key={s} value={s} />
-              ))}
-            </datalist>
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="trade-emotion">当时情绪</label>
-            <select
-              id="trade-emotion"
-              value={form.emotion}
-              onChange={(e) => set({ emotion: e.target.value })}
-              className={inputCls}
-            >
-              <option value="">未记录</option>
-              {EMOTIONS.map((e) => (
-                <option key={e} value={e}>
-                  {e}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="mt-3">
-          <label className={labelCls} htmlFor="trade-reason">交易理由（入场/离场依据、止损位）</label>
-          <textarea
-            {...FIELDS.addTrade.reason}
-            id="trade-reason"
-            value={form.reason}
-            onChange={(e) => set({ reason: e.target.value })}
-            placeholder="如：放量突破前高回踩确认，止损设在突破位下方 3%，目标前高上方一倍波幅。"
-            rows={3}
-            className={inputCls}
-          />
-        </div>
-
-        {lotWarning && <p className="mt-2 text-xs text-[var(--warn)]">{lotWarning}</p>}
-        {amount > 0 && (
-          <p className="mt-2 text-sm text-[var(--dim)]">
-            成交金额约{" "}
-            <span className="font-mono font-medium text-[var(--text)] tabular-nums">
-              {fmtMoney(amount, form.market)}
+    <div className="mt-3 grid grid-cols-2 gap-3">
+      <div>
+        <label className={labelCls} htmlFor="trade-name">股票名称（选中后自动带入，可改）</label>
+        <input
+          {...FIELDS.addTrade.name}
+          id="trade-name"
+          value={form.name}
+          onChange={(e) => set({ name: e.target.value })}
+          placeholder="如 贵州茅台"
+          className={inputCls}
+        />
+      </div>
+      <div>
+        <label className={labelCls} htmlFor="trade-price">成交价（{MARKETS[form.market].currency}）*</label>
+        <input
+          id="trade-price"
+          value={form.price}
+          onChange={(e) => {
+            priceTouchedRef.current = true;
+            set({ price: e.target.value });
+          }}
+          placeholder="0.00"
+          inputMode="decimal"
+          className={`${inputCls} font-mono tabular-nums`}
+        />
+      </div>
+      <div>
+        <label className={labelCls} htmlFor="trade-quantity">数量（股）*</label>
+        <input
+          id="trade-quantity"
+          value={form.quantity}
+          onChange={(e) => set({ quantity: e.target.value })}
+          placeholder={form.market === "A" ? "100 的整数倍" : "股数"}
+          inputMode="decimal"
+          className={`${inputCls} font-mono tabular-nums`}
+        />
+        {activeSellLimit && (
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            <span className="whitespace-nowrap text-xs tabular-nums text-[var(--dim)]">
+              当前持仓 {fmtNum(activeSellLimit.quantity, 4)} 股
             </span>
-            {parseNum(form.fee) ? `，含费用 ${fmtMoney(parseNum(form.fee) ?? 0, form.market)}` : ""}
+            <button
+              type="button"
+              aria-label="全部清仓，填满持仓股数"
+              className="min-h-8 shrink-0 whitespace-nowrap rounded-full bg-[#173763]/[0.08] px-3 text-xs font-medium text-[#173763] transition active:scale-[0.97] dark:bg-[#7aa2d6]/15 dark:text-[#a9c4e8]"
+              onClick={() => set({ quantity: String(activeSellLimit.quantity) })}
+            >
+              全部清仓
+            </button>
+          </div>
+        )}
+        {activeSellLimit && qtyNum !== null && qtyNum > activeSellLimit.quantity + 1e-9 && (
+          <p role="alert" className="mt-1 text-xs text-[var(--warn)]">
+            超过当前持仓 {fmtNum(activeSellLimit.quantity, 4)} 股，请改小数量。
           </p>
         )}
-        {formError && (
-          <p role="alert" className="mt-2 text-sm text-[var(--warn)]">
-            {formError}
-          </p>
-        )}
-        <button type="submit" className={`${btnPrimary} mt-3 w-full`} disabled={save.isPending}>
+      </div>
+      <div>
+        <label className={labelCls} htmlFor="trade-fee">费用（佣金+税费）</label>
+        <input
+          id="trade-fee"
+          value={form.fee}
+          onChange={(e) => set({ fee: e.target.value })}
+          placeholder="0"
+          inputMode="decimal"
+          className={`${inputCls} font-mono tabular-nums`}
+        />
+      </div>
+      <div>
+        <label className={labelCls} htmlFor="trade-date">交易日期 *</label>
+        <input
+          id="trade-date"
+          type="date"
+          value={form.tradeDate}
+          onChange={(e) => set({ tradeDate: e.target.value })}
+          className={`${inputCls} font-mono`}
+        />
+      </div>
+      <div>
+        <label className={labelCls} htmlFor="trade-strategy">策略标签</label>
+        <input
+          {...FIELDS.addTrade.strategy}
+          id="trade-strategy"
+          value={form.strategy}
+          onChange={(e) => set({ strategy: e.target.value })}
+          placeholder="如 趋势突破"
+          list="strategy-suggestions"
+          className={inputCls}
+        />
+        <datalist id="strategy-suggestions">
+          {STRATEGY_SUGGESTIONS.map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
+      </div>
+      <div>
+        <label className={labelCls} htmlFor="trade-emotion">当时情绪</label>
+        <select
+          id="trade-emotion"
+          value={form.emotion}
+          onChange={(e) => set({ emotion: e.target.value })}
+          className={inputCls}
+        >
+          <option value="">未记录</option>
+          {EMOTIONS.map((e) => (
+            <option key={e} value={e}>
+              {e}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+
+    <div className="mt-3">
+      <label className={labelCls} htmlFor="trade-reason">交易理由（入场/离场依据、止损位）</label>
+      <textarea
+        {...FIELDS.addTrade.reason}
+        id="trade-reason"
+        value={form.reason}
+        onChange={(e) => set({ reason: e.target.value })}
+        placeholder="如：放量突破前高回踩确认，止损设在突破位下方 3%，目标前高上方一倍波幅。"
+        rows={3}
+        className={inputCls}
+      />
+    </div>
+
+    {lotWarning && <p className="mt-2 text-xs text-[var(--warn)]">{lotWarning}</p>}
+    {amount > 0 && (
+      <p className="mt-2 text-sm text-[var(--dim)]">
+        成交金额约{" "}
+        <span className="font-mono font-medium text-[var(--text)] tabular-nums">
+          {fmtMoney(amount, form.market)}
+        </span>
+        {parseNum(form.fee) ? `，含费用 ${fmtMoney(parseNum(form.fee) ?? 0, form.market)}` : ""}
+      </p>
+    )}
+    {formError && (
+      <p role="alert" className="mt-2 text-sm text-[var(--warn)]">
+        {formError}
+      </p>
+    )}
+    </div>
+    )}
+    </div>
+
+    {showForm && (editingId !== null || entryMode === "manual") && (
+      <div className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] pt-3">
+        <button type="submit" className={`${btnPrimary} w-full`} disabled={save.isPending}>
           {save.isPending ? "保存中…" : editingId !== null ? "保存修改" : `记录这笔${form.side === "buy" ? "买入" : "卖出"}`}
         </button>
         {notice && (
@@ -4029,57 +6069,19 @@ function TradesTab({
             {notice}
           </p>
         )}
-        </>
-        )}
-          </form>
+      </div>
+    )}
+      </form>
         </div>
-      )}
+      </div>
 
       <div className="mb-3 flex items-center justify-between px-1">
         <h2 className="text-sm font-semibold">
           交易记录
           <span className="ml-1.5 text-xs font-normal text-[var(--dim)]">共 {trades.length} 笔</span>
         </h2>
-        <div className="flex shrink-0 gap-2">
-          <button
-            type="button"
-            className="inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full bg-[#173763]/[0.08] px-3 text-[13px] font-medium text-[#173763] transition active:scale-[0.97] dark:bg-[#7aa2d6]/15 dark:text-[#a9c4e8]"
-            aria-label="AI 一句话记一笔"
-            onClick={() => {
-              setEditingId(null);
-              setSelected(null);
-              priceTouchedRef.current = false;
-              setForm(emptyForm());
-              setSellLimit(null);
-              setFormError("");
-              setQuickSaveError("");
-              setEntryMode("ai");
-              setFocusQuick(true);
-              setShowForm(true);
-            }}
-          >
-            <Sparkles size={15} /> AI记一笔
-          </button>
-          <button
-            type="button"
-            className="inline-flex min-h-9 items-center gap-1 whitespace-nowrap rounded-full bg-[#173763] px-3.5 text-[13px] font-medium text-white transition active:scale-[0.97] dark:bg-[#7aa2d6] dark:text-[#0a2142]"
-            onClick={() => {
-              setEditingId(null);
-              setSelected(null);
-              priceTouchedRef.current = false;
-              setForm(emptyForm());
-              setSellLimit(null);
-              setFormError("");
-              setQuickSaveError("");
-              setEntryMode("ai");
-              setFocusQuick(true);
-              setShowForm(true);
-            }}
-          >
-            <Plus size={15} /> 记一笔
-          </button>
-        </div>
       </div>
+
       {notice && !showForm && (
         <p role="status" className="mb-2 px-1 text-xs text-[var(--dim)]">
           {notice}
@@ -4093,6 +6095,7 @@ function TradesTab({
             onChange={(e) => setSearch(e.target.value)}
             placeholder="搜代码、名称或策略"
             aria-label="搜索交易记录"
+            disabled={showForm}
             className={`${inputCls} rounded-full py-1.5 pl-9`}
           />
         </div>
@@ -4135,7 +6138,7 @@ function TradesTab({
 
         {trades.length === 0 ? (
           <p className="py-10 text-center text-sm text-[var(--dim)]">
-            还没有交易记录。点「记一笔」记下第一笔，持仓、盈亏和胜率都会自动算出来。
+            还没有交易记录。用底部输入条说一句，或点「手动」记下第一笔，持仓、盈亏和胜率都会自动算出来。
           </p>
         ) : filtered.length === 0 ? (
           <p className="py-10 text-center text-sm text-[var(--dim)]">没有符合筛选条件的记录，换个关键词或市场试试。</p>
@@ -4259,7 +6262,11 @@ function TradesTab({
       {quickSaved && (
         <UndoToast
           message={quickSaved.label}
-          onUndo={() => undoQuickSave.mutate(quickSaved.ids)}
+          onUndo={() => {
+            if (undoLockRef.current || undoQuickSave.isPending) return;
+            undoLockRef.current = true;
+            undoQuickSave.mutate(quickSaved.ids);
+          }}
           onDismiss={() => setQuickSaved(null)}
         />
       )}
@@ -5725,6 +7732,7 @@ function PlanSheet({
   onTabChange: (tab: DetailTab) => void;
 }) {
   const invalidate = useInvalidate();
+  const marketStatus = useMarketStatus();
   const [mode, setMode] = useState<"view" | "edit">("view");
   const contentRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -6274,6 +8282,7 @@ function PlanSheet({
       className="fixed inset-0 z-40 bg-[var(--surface)]"
       role="dialog"
       aria-modal="true"
+      data-fullscreen="true"
       aria-label={`${holding.name || holding.symbol} 投资画像与交易计划`}
     >
       <div className="tab-fade relative mx-auto flex h-full w-full max-w-3xl flex-col bg-[var(--surface)]">
@@ -6359,7 +8368,7 @@ function PlanSheet({
                 {quote?.isManual
                   ? "手动价"
                   : quote
-                    ? `${fmtClock(quote.updatedAt)} 更新${quote.source ? ` · ${quote.source}` : ""}`
+                    ? `${fmtClock(quote.updatedAt)} 更新${quote.source ? ` · ${quote.source}` : ""}${marketStatus[holding.market] ? "" : " · 休市"}`
                     : "现价获取中"}
               </p>
             </div>
@@ -7978,6 +9987,7 @@ function HoldingsTab({
 }) {
   const invalidate = useInvalidate();
   const queryClient = useQueryClient();
+  const marketStatus = useMarketStatus();
   const planMap = useMemo(() => {
     const m = new Map<string, Plan>();
     for (const p of plans) m.set(`${p.market}|${p.symbol}`, p);
@@ -8233,7 +10243,7 @@ function HoldingsTab({
                                     ? "手动设置"
                                     : failed
                                       ? `更新失败，显示 ${q ? fmtClock(q.updatedAt) : ""} 的价格`
-                                      : `${q ? fmtClock(q.updatedAt) : ""} 更新${q?.source ? ` · ${q.source}` : ""}`}
+                                      : `${q ? fmtClock(q.updatedAt) : ""} 更新${q?.source ? ` · ${q.source}` : ""}${marketStatus[market] ? "" : " · 休市"}`}
                                 </span>
                               </>
                             ) : (
@@ -10125,18 +12135,24 @@ function RealizedPnlDetail({
     queryFn: () => api.getBenchmarkCloses({ market: "A", fromDate: benchFromA ?? todayStr() }),
     enabled: benchFromA !== null,
     staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   const benchQueryHK = useQuery({
     queryKey: ["benchmarkCloses", "HK", benchFromHK],
     queryFn: () => api.getBenchmarkCloses({ market: "HK", fromDate: benchFromHK ?? todayStr() }),
     enabled: benchFromHK !== null,
     staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   const benchQueryUS = useQuery({
     queryKey: ["benchmarkCloses", "US", benchFromUS],
     queryFn: () => api.getBenchmarkCloses({ market: "US", fromDate: benchFromUS ?? todayStr() }),
     enabled: benchFromUS !== null,
     staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   const benchQueries = { A: benchQueryA, HK: benchQueryHK, US: benchQueryUS };
   const benchmarkFor = (cycle: ClosedCycle): { pct: number | null; loading: boolean } => {
@@ -10180,6 +12196,8 @@ function RealizedPnlDetail({
     },
     enabled: view === "list" && cyclePriceItems.length > 0,
     staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   const currentPriceFor = (cycle: ClosedCycle): number | null => {
     const fetched = cyclePricesQuery.data?.[`${cycle.market}|${cycle.symbol}`];
@@ -10251,6 +12269,7 @@ function RealizedPnlDetail({
       className="fixed inset-0 z-40 overflow-y-auto bg-[var(--bg)]"
       role="dialog"
       aria-modal="true"
+      data-fullscreen="true"
       aria-label="已清仓盈亏明细"
     >
       {/* 深蓝头：三市场分行大数字，无平仓市场显示 0 不隐藏；点行切换筛选 */}

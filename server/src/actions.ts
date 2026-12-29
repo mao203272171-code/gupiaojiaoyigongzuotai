@@ -150,6 +150,26 @@ const dividendOut = z.object({
   ...dividendFields,
 });
 
+/* 想买清单：目标仓位按角色分组；为什么买 / 什么条件买用户自填，
+   不预填文案。代码未定的标的 market=null、symbol=""，只存名称；
+   观察中的标的 targetPct=null，不计入目标仓位合计。 */
+const watchlistGroupSchema = z.enum(["ballast", "growth", "defense", "satellite"]);
+const watchlistFields = {
+  market: marketSchema.nullable(),
+  symbol: z.string().trim().max(20, "代码太长了").default(""),
+  name: z.string().trim().min(1, "请填写标的名称").max(40, "名称太长了"),
+  groupKey: watchlistGroupSchema,
+  targetPct: z.number().positive("目标仓位要大于 0").max(100, "目标仓位不能超过 100%").nullable(),
+  amount: z.number().positive("打算买金额要大于 0").max(1e12).nullable(),
+  whyBuy: z.string().trim().max(1000).default(""),
+  buyCondition: z.string().trim().max(1000).default(""),
+};
+const watchlistOut = z.object({
+  id: z.number(),
+  ...watchlistFields,
+  sortOrder: z.number(),
+});
+
 /* 邮件提醒配置：非密钥部分存 settings.emailAlertConfig，授权码单独存
    settings.emailAlertSecret，只在服务端读取、永不回显给客户端。 */
 const emailConfigSchema = z.object({
@@ -202,12 +222,13 @@ const calcDefaultsSchema = z.record(
 );
 
 function requireOwner(ctx: Ctx) {
-  // Block every identified non-owner (peer collaborators, share-link guests
-  // with a viewer, the owner's Muse acting for a connection). Calls with
-  // no viewer are platform-internal (the owner's agent, scheduled refresh,
-  // audit harness) — verified 2026-12-24 that requiring viewer.isOwner
-  // breaks page load in that context, so no-viewer calls pass; the space
-  // itself is personal and must not be shared publicly.
+  // Block every identified non-owner (peer collaborators, share-link
+  // guests, connections the owner's Muse acts for). Calls with no
+  // viewer are platform-internal (owner's agent, scheduled refresh,
+  // audit harness): retested 2026-12-29 — requiring viewer.isOwner
+  // makes getState fail and the page cannot load its data, so
+  // no-viewer calls pass. This space holds private trading records
+  // and must not be shared publicly.
   if (ctx.viewer && !ctx.viewer.isOwner) {
     throw new Error("交易记录仅所有者本人可查看和修改");
   }
@@ -535,6 +556,7 @@ export const Actions = {
       plans: z.array(planOut),
       profiles: z.array(profileOut),
       dividends: z.array(dividendOut),
+      watchlist: z.array(watchlistOut),
       /* 清仓周期标签：键为该周期清仓那笔交易 id，值为标签（空串表示已清除，
          不再回落显示交易策略字段）。 */
       cycleTags: z.record(z.string(), z.string()),
@@ -566,6 +588,10 @@ export const Actions = {
         .select()
         .from(schema.dividends)
         .orderBy(desc(schema.dividends.dividendDate), desc(schema.dividends.id));
+      const watchlistRows = await db
+        .select()
+        .from(schema.watchlist)
+        .orderBy(asc(schema.watchlist.sortOrder), asc(schema.watchlist.id));
       const checklist = await readSetting(ctx, "checklist", { checked: [], custom: [] }, (v) =>
         checklistSchema.parse(v),
       );
@@ -667,6 +693,18 @@ export const Actions = {
           dividendDate: r.dividendDate,
           note: r.note,
         })),
+        watchlist: watchlistRows.map((r) => ({
+          id: r.id,
+          market: r.market,
+          symbol: r.symbol,
+          name: r.name,
+          groupKey: r.groupKey,
+          targetPct: r.targetPct,
+          amount: r.amount,
+          whyBuy: r.whyBuy,
+          buyCondition: r.buyCondition,
+          sortOrder: r.sortOrder,
+        })),
         cycleTags,
         emailAlerts: {
           config: { ...emailConfig, hasPassword: emailSecret.length > 0 },
@@ -709,6 +747,110 @@ export const Actions = {
         .where(eq(schema.trades.id, id));
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  recognizeTradeImage: defineAction({
+    description:
+      "识别一张成交记录截图（同花顺/富途等）里的交易：方向、标的代码与名称、价格、数量、日期、费用，多笔逐条返回；看不清的字段返回空，不编造。只识别不保存，用户在预览卡确认后才落库。",
+    request: z.object({
+      dataBase64: z.string().min(100).max(12_000_000, "图片太大了，请换一张小一点的截图"),
+      mimeType: z.string().max(40),
+      today: dateSchema,
+    }),
+    response: z.object({
+      trades: z.array(
+        z.object({
+          side: z.enum(["buy", "sell"]).nullable(),
+          market: marketSchema.nullable(),
+          symbol: z.string().nullable(),
+          name: z.string().nullable(),
+          price: z.number().nullable(),
+          quantity: z.number().nullable(),
+          lots: z.number().nullable(),
+          fee: z.number().nullable(),
+          tradeDate: z.string().nullable(),
+          note: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      if (args.mimeType !== "image/jpeg" && args.mimeType !== "image/png")
+        throw new Error("只支持 JPG / PNG 图片，请换一张截图再试");
+      const recognizedTrade = z.object({
+        side: z
+          .enum(["buy", "sell"])
+          .nullable()
+          .describe("买入为 buy，卖出为 sell；图上看不出方向时为 null"),
+        market: marketSchema
+          .nullable()
+          .describe("A股为 A，港股为 HK，美股为 US；判断不了为 null"),
+        symbol: z
+          .string()
+          .nullable()
+          .describe("标的代码原文，如 515450、00700、VOO、BRK.B；图上没有代码时为 null，不要根据名称猜代码"),
+        name: z.string().nullable().describe("标的名称原文；没有时为 null"),
+        price: z
+          .number()
+          .nullable()
+          .describe("成交单价（每股价格，不是成交金额）；看不清为 null"),
+        quantity: z
+          .number()
+          .nullable()
+          .describe("成交股数（单位是股时填）；图上只写手数时这里为 null、lots 填手数"),
+        lots: z.number().nullable().describe("成交手数（图上以手为单位时填），否则为 null"),
+        fee: z
+          .number()
+          .nullable()
+          .describe("手续费/佣金/税费合计金额；图上没有费用时为 null，不要估算"),
+        tradeDate: z
+          .string()
+          .nullable()
+          .describe("成交日期，格式 YYYY-MM-DD；图上只有月日时用今年，年份不明且可能跨年时为 null；完全没有日期为 null"),
+        note: z
+          .string()
+          .describe("这笔里看不清或不确定的字段说明，没有则为空字符串"),
+      });
+      const recognizeSchema = z.object({ trades: z.array(recognizedTrade).max(30) });
+      let result: z.infer<typeof recognizeSchema>;
+      try {
+        result = await ctx.inference.complete(
+          `这是一张股票/基金成交记录截图（可能来自同花顺、富途、东方财富等交易软件）。请逐条提取图中的每一笔已成交交易。今天是 ${args.today}。\n` +
+            "规则：只提取图上明确显示的已成交记录，不要把持仓、委托未成交、行情报价当成成交；" +
+            "每个字段只填图上看得清的，看不清、被遮挡或图上没有的一律填 null 并在 note 里说明，绝不猜测或编造；" +
+            "价格填每股成交价，不要填成交总金额；数量注意区分股与手；" +
+            "同一笔成交在图上重复出现（列表+详情）只算一笔；图上没有任何成交记录时 trades 返回空数组。",
+          {
+            schema: recognizeSchema,
+            images: [{ dataBase64: args.dataBase64, mimeType: args.mimeType }],
+            timeout_secs: 120,
+          },
+        );
+      } catch {
+        throw new Error("图片识别失败，请换一张清晰的成交截图，或转手动填写");
+      }
+      const cleanNum = (v: number | null, allowZero = false) =>
+        v !== null && Number.isFinite(v) && (allowZero ? v >= 0 : v > 0) && v <= 1e12 ? v : null;
+      const trades = result.trades
+        .map((t) => ({
+          side: t.side,
+          market: t.market,
+          symbol: t.symbol?.trim().toUpperCase().slice(0, 20) || null,
+          name: t.name?.trim().slice(0, 40) || null,
+          price: cleanNum(t.price),
+          quantity: cleanNum(t.quantity),
+          lots: cleanNum(t.lots),
+          fee: cleanNum(t.fee, true),
+          tradeDate:
+            t.tradeDate && /^\d{4}-\d{2}-\d{2}$/.test(t.tradeDate) ? t.tradeDate : null,
+          note: t.note.trim().slice(0, 200),
+        }))
+        .filter(
+          (t) =>
+            t.symbol || t.name || t.side || t.price !== null || t.quantity !== null || t.lots !== null,
+        );
+      return { trades };
     },
   }),
 
@@ -802,9 +944,9 @@ export const Actions = {
 
   refreshQuotes: defineAction({
     description:
-      "自动批量获取全部持仓与进行中交易计划标的的最新价并保存快照（新浪财经主源、Yahoo 备用），手工价不覆盖；刷新后检查计划档位价格是否到位并发送邮件提醒；非交易时段自动降频，force=true 时立即刷新。",
+      "自动批量获取全部持仓与进行中交易计划标的的最新价并保存快照（新浪财经主源、Yahoo 备用），手工价不覆盖；刷新后检查计划档位价格是否到位并发送邮件提醒；非交易时段自动降频，force=true 时立即刷新；poll=true 为页面交易时段静默轮询（同花顺式增量：只取交易中的市场、价格没变不写库、返回取价时刻供页面更新时间跟到当前分钟）。",
     privileged: [privileged.sendSmtpEmail],
-    request: z.object({ force: z.boolean().default(false) }),
+    request: z.object({ force: z.boolean().default(false), poll: z.boolean().default(false) }),
     response: z.object({
       refreshed: z.number(),
       failed: z.array(z.string()),
@@ -846,7 +988,18 @@ export const Actions = {
       }
       const existing = await db.select().from(schema.quotes);
       const existingMap = new Map(existing.map((q) => [`${q.market}|${q.symbol}`, q]));
-      const targets = watched.filter((r) => !existingMap.get(`${r.market}|${r.symbol}`)?.isManual);
+      // 页面静默轮询只取交易中的市场（休市不取价）；手动/定时刷新取全部
+      const targets = watched.filter(
+        (r) =>
+          !existingMap.get(`${r.market}|${r.symbol}`)?.isManual &&
+          (!args.poll || isMarketOpen(r.market)),
+      );
+      if (args.poll && targets.length === 0) {
+        return {
+          refreshed: 0, failed: [], skipped: true, anyMarketOpen, fetchedAt, quotes: [],
+          alertsSent: 0, alertsFailed: 0,
+        };
+      }
       // 非交易时段降频：快照还新（25 分钟内）且无缺失时跳过，定时任务每 5 分钟触发也只会约半小时真取一次
       if (!args.force && !anyMarketOpen) {
         const now = Date.now();
@@ -862,26 +1015,66 @@ export const Actions = {
           };
         }
       }
-      const sina = await fetchSinaQuotes(targets);
+      const sina = await fetchSinaQuotes(targets, args.poll ? 3500 : 6000);
       let refreshed = 0;
+      let wroteAny = false;
       const updatedQuotes: z.infer<typeof quoteOut>[] = [];
       const failed: string[] = [];
       for (const t of targets) {
         const key = `${t.market}|${t.symbol}`;
+        const prev = existingMap.get(key);
         let quote = sina.get(key);
         let source = "新浪财经";
         if (!quote || quote.price === null) {
-          const y = await fetchYahooQuote(t.market, t.symbol);
-          if (y && y.price !== null) {
-            quote = y;
-            source = "Yahoo Finance";
+          // 轮询时新浪缺价的标的（如 BRK.B）备用源最多约 1 分钟试一次，
+          // 避免每 4 秒打 Yahoo 被限流、拖慢整批增量合并
+          const yahooDue =
+            !args.poll || !prev || Date.now() - (lastYahooPollTry.get(key) ?? 0) > 60_000;
+          if (yahooDue) {
+            if (args.poll) lastYahooPollTry.set(key, Date.now());
+            const y = await fetchYahooQuote(t.market, t.symbol);
+            if (y && y.price !== null) {
+              quote = y;
+              source = "Yahoo Finance";
+            }
           }
         }
         if (!quote || quote.price === null) {
-          failed.push(key);
+          // 轮询时已有旧价就静默保留，不报失败（页面不闪「更新失败」）
+          if (!(args.poll && prev)) failed.push(key);
           continue;
         }
-        const values = {
+        const fetchedNow = new Date();
+        const changed =
+          !prev ||
+          prev.currentPrice !== quote.price ||
+          prev.changePct !== quote.changePct ||
+          prev.prevClose !== quote.prevClose;
+        // 价格没变不写库：不触发平台向打开页面推送整包数据，
+        // 页面零重渲染；返回值 updatedAt 用取价时刻，页面「更新时间」
+        // 仍跟到当前分钟（同花顺式）。
+        if (changed) {
+          const values = {
+            market: t.market,
+            symbol: t.symbol,
+            currentPrice: quote.price,
+            changePct: quote.changePct,
+            prevClose: quote.prevClose,
+            source,
+            isManual: false,
+            updatedAt: fetchedNow,
+          };
+          await db
+            .insert(schema.quotes)
+            .values(values)
+            .onConflictDoUpdate({
+              target: [schema.quotes.market, schema.quotes.symbol],
+              set: values,
+            });
+          wroteAny = true;
+        }
+        refreshed += 1;
+        updatedQuotes.push({
           market: t.market,
           symbol: t.symbol,
           currentPrice: quote.price,
@@ -889,28 +1082,12 @@ export const Actions = {
           prevClose: quote.prevClose,
           source,
           isManual: false,
-          updatedAt: new Date(),
-        };
-        await db
-          .insert(schema.quotes)
-          .values(values)
-          .onConflictDoUpdate({
-            target: [schema.quotes.market, schema.quotes.symbol],
-            set: values,
-          });
-        refreshed += 1;
-        updatedQuotes.push({
-          market: values.market,
-          symbol: values.symbol,
-          currentPrice: values.currentPrice,
-          changePct: values.changePct,
-          prevClose: values.prevClose,
-          source: values.source,
-          isManual: false,
-          updatedAt: values.updatedAt.toISOString(),
+          updatedAt: fetchedNow.toISOString(),
         });
       }
-      const alerts = await runPlanAlertCheck(ctx);
+      // 轮询且价格全没变时不跑提醒检查（无新穿越）；其余照常
+      const alerts =
+        args.poll && !wroteAny ? { sent: 0, failed: 0 } : await runPlanAlertCheck(ctx);
       // 不 invalidateQueries：客户端直接合并返回的报价，避免整包 getState 重拉与整页重渲染；
       // 提醒状态变化由客户端在 alertsSent/alertsFailed 非零时自行刷新
       return {
@@ -1218,6 +1395,168 @@ export const Actions = {
       await db.delete(schema.dividends).where(eq(schema.dividends.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  saveWatchlistItem: defineAction({
+    description:
+      "添加或编辑想买清单里的一只标的：目标仓位、打算买金额、角色分组（压舱打底/增长引擎/防御弹药/卫星观察），以及用户自填的为什么买、什么条件买；id 为空表示新增。",
+    request: z.object({
+      id: z.number().int().positive().nullable(),
+      ...watchlistFields,
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const symbol = args.symbol.toUpperCase();
+      if (symbol && !args.market) throw new Error("填了代码请同时选择市场（A股/港股/美股）");
+      const values = {
+        market: symbol ? args.market : null,
+        symbol,
+        name: args.name,
+        groupKey: args.groupKey,
+        targetPct: args.targetPct,
+        amount: args.amount,
+        whyBuy: args.whyBuy,
+        buyCondition: args.buyCondition,
+        updatedAt: new Date(),
+      };
+      if (args.id !== null) {
+        const existing = await db
+          .select()
+          .from(schema.watchlist)
+          .where(eq(schema.watchlist.id, args.id));
+        const prev = existing[0];
+        if (!prev) throw new Error("这只标的不在了，刷新后再试");
+        // 换了分组就排到新分组末尾，同组编辑保持原位置
+        let sortOrder = prev.sortOrder;
+        if (prev.groupKey !== args.groupKey) {
+          const siblings = await db
+            .select()
+            .from(schema.watchlist)
+            .where(eq(schema.watchlist.groupKey, args.groupKey));
+          sortOrder = siblings.reduce((m, r) => Math.max(m, r.sortOrder), 0) + 1;
+        }
+        await db
+          .update(schema.watchlist)
+          .set({ ...values, sortOrder })
+          .where(eq(schema.watchlist.id, args.id));
+        ctx.invalidateQueries();
+        return { id: args.id };
+      }
+      const siblings = await db
+        .select()
+        .from(schema.watchlist)
+        .where(eq(schema.watchlist.groupKey, args.groupKey));
+      const sortOrder = siblings.reduce((m, r) => Math.max(m, r.sortOrder), 0) + 1;
+      const [row] = await db
+        .insert(schema.watchlist)
+        .values({ ...values, sortOrder })
+        .returning({ id: schema.watchlist.id });
+      if (!row) throw new Error("保存失败，请重试");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  deleteWatchlistItem: defineAction({
+    description: "从想买清单删除一只标的。",
+    request: z.object({ id: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.watchlist).where(eq(schema.watchlist.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  reorderWatchlist: defineAction({
+    description:
+      "保存想买清单拖动排序后的完整顺序：按传入数组顺序逐组重排 sortOrder，groupKey 可与原来不同（拖到其他分组即换组）；必须包含清单全部标的且不重复。",
+    request: z.object({
+      items: z
+        .array(
+          z.object({
+            id: z.number().int().positive(),
+            groupKey: watchlistGroupSchema,
+          }),
+        )
+        .max(500),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const existing = await db.select({ id: schema.watchlist.id }).from(schema.watchlist);
+      const existingIds = new Set(existing.map((r) => r.id));
+      const seen = new Set<number>();
+      for (const item of args.items) {
+        if (seen.has(item.id) || !existingIds.has(item.id))
+          throw new Error("清单顺序已变化，刷新后再拖");
+        seen.add(item.id);
+      }
+      if (seen.size !== existingIds.size)
+        throw new Error("清单顺序已变化，刷新后再拖");
+      const perGroup = new Map<string, number>();
+      const now = new Date();
+      for (const item of args.items) {
+        const next = (perGroup.get(item.groupKey) ?? 0) + 1;
+        perGroup.set(item.groupKey, next);
+        await db
+          .update(schema.watchlist)
+          .set({ groupKey: item.groupKey, sortOrder: next, updatedAt: now })
+          .where(eq(schema.watchlist.id, item.id));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  seedWatchlist: defineAction({
+    description:
+      "想买清单为空时写入用户给定的初始清单（红利低波30%、标普500/纳指100/伯克希尔B各10%、短融ETF20%、黄金ETF10%、南方东西精选5%、豆粕ETF5%、恒生科技与创业板基金观察）；为什么买与什么条件买留空等用户填。清单已有内容时不做任何事。",
+    request: z.object({}),
+    response: z.object({ seeded: z.boolean(), count: z.number() }),
+    async handler(ctx) {
+      requireOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const existing = await db.select({ id: schema.watchlist.id }).from(schema.watchlist);
+      if (existing.length > 0) return { seeded: false, count: existing.length };
+      const presets: {
+        market: "A" | "HK" | "US" | null;
+        symbol: string;
+        name: string;
+        groupKey: "ballast" | "growth" | "defense" | "satellite";
+        targetPct: number | null;
+      }[] = [
+        { market: "A", symbol: "515450", name: "红利低波", groupKey: "ballast", targetPct: 30 },
+        { market: "US", symbol: "VOO", name: "标普500", groupKey: "growth", targetPct: 10 },
+        { market: "US", symbol: "QQQM", name: "纳指100", groupKey: "growth", targetPct: 10 },
+        { market: "US", symbol: "BRK.B", name: "伯克希尔B", groupKey: "growth", targetPct: 10 },
+        { market: null, symbol: "", name: "短融ETF", groupKey: "defense", targetPct: 20 },
+        { market: "A", symbol: "518880", name: "黄金ETF", groupKey: "defense", targetPct: 10 },
+        { market: null, symbol: "", name: "南方东西精选", groupKey: "satellite", targetPct: 5 },
+        { market: null, symbol: "", name: "豆粕ETF", groupKey: "satellite", targetPct: 5 },
+        { market: null, symbol: "", name: "恒生科技", groupKey: "satellite", targetPct: null },
+        { market: null, symbol: "", name: "创业板基金", groupKey: "satellite", targetPct: null },
+      ];
+      const perGroup = new Map<string, number>();
+      for (const p of presets) {
+        const next = (perGroup.get(p.groupKey) ?? 0) + 1;
+        perGroup.set(p.groupKey, next);
+        await db.insert(schema.watchlist).values({
+          ...p,
+          amount: null,
+          whyBuy: "",
+          buyCondition: "",
+          sortOrder: next,
+        });
+      }
+      ctx.invalidateQueries();
+      return { seeded: true, count: presets.length };
     },
   }),
 
@@ -1599,6 +1938,9 @@ async function fetchWithTimeout(url: string, ms: number, headers: Record<string,
   }
 }
 
+/** 页面轮询时新浪缺价标的的 Yahoo 备用源尝试时刻（约 1 分钟一次）。 */
+const lastYahooPollTry = new Map<string, number>();
+
 /** 各市场常规交易时段（不含节假日判断，仅用于轮询频率与降频）。 */
 function isMarketOpen(market: MarketCode, now = new Date()): boolean {
   const tz = market === "US" ? "America/New_York" : "Asia/Shanghai";
@@ -1620,7 +1962,8 @@ function isMarketOpen(market: MarketCode, now = new Date()): boolean {
 
 function sinaCode(market: MarketCode, symbol: string): string {
   if (market === "HK") return `hk${symbol.padStart(5, "0")}`;
-  if (market === "US") return `gb_${symbol.toLowerCase()}`;
+  // 伯克希尔B 等类别股：新浪代码去点（gb_brkb），Yahoo 用连字符（BRK-B）
+  if (market === "US") return `gb_${symbol.toLowerCase().replace(/\./g, "")}`;
   if (/^920/.test(symbol) || /^[48]/.test(symbol)) return `bj${symbol}`;
   if (/^[659]/.test(symbol)) return `sh${symbol}`;
   return `sz${symbol}`;
@@ -1694,7 +2037,57 @@ function yahooSymbolOf(market: MarketCode, symbol: string): string {
   if (market === "HK") return `${symbol.replace(/^0+/, "").padStart(4, "0")}.HK`;
   if (market === "A")
     return `${symbol}.${sinaCode(market, symbol).startsWith("sh") ? "SS" : "SZ"}`;
-  return symbol;
+  return symbol.replace(/\./g, "-");
+}
+
+/**
+ * CNBC 批量美股报价（免费、无 key，2026-12-28 实测通）：新浪没有
+ * BRK.B 等类别股（gb_brkb 价格恒 0），这类美股靠它兜底。
+ * symbols 以 | 分隔，last/change/change_pct 为字符串。
+ */
+async function fetchCnbcQuotes(
+  items: { market: MarketCode; symbol: string }[],
+  timeoutMs = 3000,
+): Promise<Map<string, QuoteVal>> {
+  const out = new Map<string, QuoteVal>();
+  const us = items.filter((i) => i.market === "US");
+  if (us.length === 0) return out;
+  try {
+    const symbols = us.map((i) => encodeURIComponent(i.symbol)).join("|");
+    const res = await fetchWithTimeout(
+      `https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=${symbols}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json`,
+      timeoutMs,
+      { "User-Agent": "Mozilla/5.0" },
+    );
+    if (!res.ok) return out;
+    const json = (await res.json()) as {
+      FormattedQuoteResult?: {
+        FormattedQuote?: { symbol?: string; last?: string; change?: string; change_pct?: string }[];
+      };
+    };
+    const bySymbol = new Map(
+      (json.FormattedQuoteResult?.FormattedQuote ?? []).map((q) => [
+        (q.symbol ?? "").toUpperCase(),
+        q,
+      ]),
+    );
+    for (const item of us) {
+      const q = bySymbol.get(item.symbol.toUpperCase());
+      if (!q) continue;
+      const price = Number((q.last ?? "").replace(/,/g, ""));
+      if (!Number.isFinite(price) || price === 0) continue;
+      const pct = Number((q.change_pct ?? "").replace("%", ""));
+      const change = Number((q.change ?? "").replace(/,/g, ""));
+      out.set(`${item.market}|${item.symbol}`, {
+        price,
+        changePct: Number.isFinite(pct) ? pct : null,
+        prevClose: Number.isFinite(change) ? price - change : null,
+      });
+    }
+  } catch {
+    /* 降级：无现价 */
+  }
+  return out;
 }
 
 async function fetchYahooQuote(
@@ -1991,7 +2384,11 @@ const candidateQuoteCache = new Map<
 >();
 const CANDIDATE_QUOTE_TTL_MS = 20_000;
 
-/** 候选现价异步补全：新浪批量（1.5s 封顶）+ Yahoo 备用并行 + 港股每手并行。 */
+/**
+ * 候选现价异步补全：新浪批量（4s 封顶——实测请求本身约 1.2s，
+ * 旧的 1.5s 封顶会整批误杀）→ 美股缺口走 CNBC 批量 →
+ * 其余 Yahoo 并行兜底；港股每手并行取。
+ */
 async function enrichCandidateQuotes(
   items: { market: MarketCode; symbol: string }[],
 ): Promise<EnrichedQuote[]> {
@@ -2000,30 +2397,38 @@ async function enrichCandidateQuotes(
     const c = candidateQuoteCache.get(`${i.market}|${i.symbol}`);
     return !c || now - c.at >= CANDIDATE_QUOTE_TTL_MS;
   });
+  const cacheFrom = (map: Map<string, QuoteVal>, source: string) => {
+    for (const i of missing) {
+      const q = map.get(`${i.market}|${i.symbol}`);
+      if (q && q.price !== null) {
+        candidateQuoteCache.set(`${i.market}|${i.symbol}`, {
+          at: Date.now(),
+          price: q.price,
+          changePct: q.changePct,
+          source,
+        });
+      }
+    }
+  };
   const [sina, lots] = await Promise.all([
-    fetchSinaQuotes(missing, 1500),
+    fetchSinaQuotes(missing, 4000),
     Promise.all(
       items.map(async (i) =>
         i.market === "HK" ? await fetchHkLotSize(i.symbol) : i.market === "A" ? 100 : 1,
       ),
     ),
   ]);
-  for (const i of missing) {
-    const q = sina.get(`${i.market}|${i.symbol}`);
-    if (q && q.price !== null) {
-      candidateQuoteCache.set(`${i.market}|${i.symbol}`, {
-        at: Date.now(),
-        price: q.price,
-        changePct: q.changePct,
-        source: "新浪财经行情",
-      });
-    }
+  cacheFrom(sina, "新浪财经行情");
+  let stillMissing = missing.filter((i) => !sina.has(`${i.market}|${i.symbol}`));
+  if (stillMissing.some((i) => i.market === "US")) {
+    const cnbc = await fetchCnbcQuotes(stillMissing, 3000);
+    cacheFrom(cnbc, "CNBC 行情");
+    stillMissing = stillMissing.filter((i) => !cnbc.has(`${i.market}|${i.symbol}`));
   }
-  const stillMissing = missing.filter((i) => !sina.has(`${i.market}|${i.symbol}`));
   if (stillMissing.length > 0) {
     await Promise.all(
-      stillMissing.slice(0, 6).map(async (i) => {
-        const y = await fetchYahooQuote(i.market, i.symbol, 1200);
+      stillMissing.map(async (i) => {
+        const y = await fetchYahooQuote(i.market, i.symbol, 2500);
         if (y && y.price !== null) {
           candidateQuoteCache.set(`${i.market}|${i.symbol}`, {
             at: Date.now(),
@@ -2276,7 +2681,15 @@ function mergeCandidates(query: string, arrived: SourceResult[]): SearchOutcome 
       const key = `${c.market}|${c.symbol}`;
       const existing = byKey.get(key);
       if (!existing) byKey.set(key, { ...c });
-      else if (existing.lotSize === null && c.lotSize !== null) existing.lotSize = c.lotSize;
+      else {
+        if (existing.lotSize === null && c.lotSize !== null) existing.lotSize = c.lotSize;
+        // 中文名优先：Yahoo 常给截断英文名（如 563360），腾讯/东财中文名覆盖之
+        const hasCjk = (v: string) => /[\u4e00-\u9fff]/.test(v);
+        if (!hasCjk(existing.name) && hasCjk(c.name)) {
+          existing.name = c.name;
+          existing.type = c.type;
+        }
+      }
     }
   }
   const q = query.trim().toUpperCase();
@@ -2337,7 +2750,13 @@ async function searchSymbols(queryRaw: string): Promise<SearchOutcome> {
         (s) => s.priority < bestPriority && !arrived.some((a) => a.priority === s.priority),
       );
       if (!higherPending) break;
-      if (Date.now() - firstNonEmptyAt >= SEARCH_GRACE_MS) break;
+      const exactCode = /^\d{5,6}$/.test(query.trim());
+      const nameNeedsChinese =
+        exactCode &&
+        nonEmpty.every((a) =>
+          (a.candidates ?? []).every((c) => !/[\u4e00-\u9fff]/.test(c.name)),
+        );
+      if (!nameNeedsChinese && Date.now() - firstNonEmptyAt >= SEARCH_GRACE_MS) break;
     }
     if (arrived.length >= sources.length) break;
     const remain = deadline - Date.now();

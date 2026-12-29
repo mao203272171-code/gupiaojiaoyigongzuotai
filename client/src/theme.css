@@ -74,8 +74,28 @@
 .tab-fade { animation: tab-fade 180ms ease-out; }
 .sheet-up { animation: sheet-up 220ms cubic-bezier(0.32, 0.72, 0, 1); }
 .skeleton { animation: skeleton-pulse 1.4s ease-in-out infinite; }
+
+/* 记一笔：底部输入条与输入卡是同一个元素变形展开（高度/宽度/圆角
+   过渡在组件内联样式），底边逐帧贴键盘；这里只留内容淡入与
+   减少动态偏好。 */
+@keyframes entry-panel-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.entry-panel-in { animation: entry-panel-in 250ms ease-out; }
+/* 建议胶囊：随卡片与键盘一起升起，逐个错开淡入上浮 */
+@keyframes entry-pill-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.entry-pill-in { animation: entry-pill-in 250ms ease-out both; }
 @media (prefers-reduced-motion: reduce) {
-  .tab-fade, .sheet-up, .skeleton { animation: none; }
+  .tab-fade, .sheet-up, .skeleton, .entry-panel-in, .entry-pill-in {
+    animation: none;
+  }
+  .entry-shell, .entry-face {
+    transition: none !important;
+  }
 }
 
 @layer base {

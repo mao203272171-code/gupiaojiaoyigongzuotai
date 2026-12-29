@@ -128,6 +128,36 @@ export const dividends = sqliteTable("dividends", {
     .$defaultFn(() => new Date()),
 });
 
+/**
+ * 想买清单：用户想买的标的 + 目标仓位，按角色分组
+ * （压舱打底 / 增长引擎 / 防御弹药 / 卫星观察）。
+ * 为什么买、什么条件买由用户自己填，服务端不预填文案；
+ * 代码未定的标的 market 为 null、symbol 为空，只存名称；
+ * 观察中的标的 targetPct 为 null（不计入目标仓位合计）。
+ */
+export const watchlist = sqliteTable("watchlist", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  market: text("market", { enum: ["A", "HK", "US"] }),
+  symbol: text("symbol").notNull().default(""),
+  name: text("name").notNull().default(""),
+  groupKey: text("group_key", {
+    enum: ["ballast", "growth", "defense", "satellite"],
+  })
+    .notNull()
+    .default("satellite"),
+  targetPct: real("target_pct"),
+  amount: real("amount"),
+  whyBuy: text("why_buy").notNull().default(""),
+  buyCondition: text("buy_condition").notNull().default(""),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
