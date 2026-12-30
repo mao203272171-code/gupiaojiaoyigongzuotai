@@ -6,7 +6,17 @@ import * as schema from "./schema";
 const marketSchema = z.enum(["A", "HK", "US"]);
 const dateSchema = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "日期格式应为年-月-日");
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "日期格式应为年-月-日")
+  .refine((v) => {
+    const [y = 0, m = 0, d = 0] = v.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  }, "日期不存在，请核对");
+// 交易日期不能是未来（容忍时区差一天：用户本地今天可能比 UTC 快一天）
+const tradeDateSchema = dateSchema.refine((v) => {
+  const limit = new Date(Date.now() + 36 * 3600_000).toISOString().slice(0, 10);
+  return v <= limit;
+}, "交易日期不能是未来，请核对");
 
 const tradeFields = {
   market: marketSchema,
@@ -16,7 +26,7 @@ const tradeFields = {
   price: z.number().positive("价格必须大于 0").max(1e9),
   quantity: z.number().positive("数量必须大于 0").max(1e12),
   fee: z.number().min(0, "费用不能为负").max(1e9).default(0),
-  tradeDate: dateSchema,
+  tradeDate: tradeDateSchema,
   reason: z.string().trim().max(2000).default(""),
   strategy: z.string().trim().max(40).default(""),
   emotion: z.string().trim().max(20).default(""),

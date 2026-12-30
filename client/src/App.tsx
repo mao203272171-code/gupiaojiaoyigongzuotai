@@ -384,6 +384,14 @@ function StockPrinciplesCard() {
               最好的投资往往就在眼前，留意你正在用的、正在喜欢的、正在花钱买的东西，那里往往就藏着下一个十倍股。
             </p>
           </blockquote>
+          <blockquote className="mt-2.5 border-l-2 border-[#173763]/50 py-0.5 pl-3.5 dark:border-[#7aa2d6]/60">
+            <p
+              className="text-[12.5px] italic leading-[1.6] text-[#54677f] dark:text-[#a9c4e8]"
+              style={serifFont}
+            >
+              敬畏周期，敬畏规律，敬畏人性的弱点。撒网前进场，收网前出局（人声鼎沸时，外行讨论，不相关的人讨论）。休渔期等待，理解上涨是为了更好的下跌。
+            </p>
+          </blockquote>
         </div>
       )}
     </section>
@@ -1654,11 +1662,12 @@ const LOCAL_SYMBOLS: LocalSymbol[] = [
   // 用户常用
   localSym("US", "VOO", "标普500ETF-Vanguard", "ETF", "纽交所", 1, ["标普500", "sp500", "vanguard", "bp500"]),
   localSym("US", "QQQM", "纳斯达克100指数ETF-Invesco", "ETF", "纳斯达克", 1, ["纳指100", "纳斯达克100", "invesco"]),
-  localSym("A", "515450", "红利低波50ETF南方", "ETF", "上交所", 100, ["红利低波", "hldb"]),
+  localSym("US", "BRK.B", "伯克希尔B", "股票", "纽交所", 1, ["伯克希尔", "伯克希尔b", "brk.b", "brk-b", "berkshire"]),
+  localSym("A", "515450", "红利低波50ETF南方", "ETF", "上交所", 100, ["红利低波", "红利", "hldb"]),
   localSym("A", "518880", "黄金ETF华安", "ETF", "上交所", 100, ["黄金", "hjetf"]),
   localSym("HK", "00700", "腾讯控股", "股票", "港交所", 100, ["腾讯", "txkg", "tencent"]),
   // A股 ETF 与龙头
-  localSym("A", "512890", "红利低波ETF华泰柏瑞", "ETF", "上交所", 100, ["红利低波", "hldb"]),
+  localSym("A", "512890", "红利低波ETF华泰柏瑞", "ETF", "上交所", 100, ["红利低波", "红利", "hldb"]),
   localSym("A", "510300", "沪深300ETF华泰柏瑞", "ETF", "上交所", 100, ["沪深300", "hs300"]),
   localSym("A", "510050", "上证50ETF华夏", "ETF", "上交所", 100, ["上证50", "sz50"]),
   localSym("A", "159915", "创业板ETF易方达", "ETF", "深交所", 100, ["创业板", "cyb"]),
@@ -1810,6 +1819,7 @@ function SymbolSearch({
   /* 打开抽屉 / 聚焦输入框时不默认展开常用列表（会挡住下方表单），
      用户开始输入后才出联想候选，清空输入收起。 */
   const [open, setOpen] = useState(false);
+  const [composing, setComposing] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const [recent, setRecent] = useState<Candidate[]>(() => loadRecentSymbols());
   const [slow, setSlow] = useState(false);
@@ -1862,7 +1872,7 @@ function SymbolSearch({
   const query = useQuery({
     queryKey: ["symbolSearch", debounced.toLowerCase()],
     queryFn: () => api.searchSymbols({ query: debounced }),
-    enabled: open && debounced.length >= 1,
+    enabled: open && !composing && debounced.length >= 1,
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -1975,8 +1985,15 @@ function SymbolSearch({
           value={value}
           onChange={(e) => {
             onChange(e.target.value);
-            /* 输入后才展开候选，清空收起 */
-            setOpen(e.target.value.trim().length >= 1);
+            /* 输入后才展开候选，清空收起；拼音组合中不展开不查询 */
+            if (!composing && !(e.nativeEvent as InputEvent).isComposing)
+              setOpen(e.target.value.trim().length >= 1);
+          }}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={(e) => {
+            setComposing(false);
+            onChange(e.currentTarget.value);
+            setOpen(e.currentTarget.value.trim().length >= 1);
           }}
           onBlur={() => {
             setTimeout(() => setOpen(false), 150);
@@ -2163,6 +2180,10 @@ interface ParsedTrade {
   reason: string;
   /** 无单位裸数字，股还是元不确定，预览里让用户选。 */
   ambiguousBare: number | null;
+  /** 卖出一半/半仓：股数按当前持仓一半算。 */
+  half?: boolean;
+  /** 句中有负数：不静默翻正，预览标待核对。 */
+  hasNegative?: boolean;
   notes: string[];
   /** 来自图片识别：即使标的没识别出来也显示确认卡标待确认，不隐藏。 */
   fromImage?: boolean;
@@ -2237,7 +2258,7 @@ function numValue(token: string, scale?: string): number | null {
   if (/^\d/.test(token)) v = Number(token);
   else v = cnToNum(token);
   if (v === null || !Number.isFinite(v)) return null;
-  if (scale && /^\d/.test(token)) {
+  if (scale) {
     const mult: Record<string, number> = { 万: 10000, 千: 1000, 亿: 100000000, k: 1000, K: 1000, w: 10000, W: 10000 };
     v *= mult[scale] ?? 1;
   }
@@ -2258,7 +2279,14 @@ function parseTradeDate(rest: string): { date: string; explicit: boolean; rest: 
       ? shiftDateStr(dt, 0)
       : null;
   };
-  let m = rest.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  // 时刻不是价格：10点 / 10:30 先去掉
+  rest = rest.replace(/\d{1,2}\s*[:：]\s*\d{2}(?::\d{2})?/g, " ").replace(/\d{1,2}\s*点(?:\d{1,2}\s*分?)?/g, " ");
+  let m = rest.match(/(?<!\d)(\d{4})(\d{2})(\d{2})(?!\d)(?![股元块手%])/);
+  if (m) {
+    const date = valid(Number(m[1]), Number(m[2]), Number(m[3]));
+    if (date) return { date, explicit: true, rest: rest.replace(m[0], " ") };
+  }
+  m = rest.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
   if (m) {
     const date = valid(Number(m[1]), Number(m[2]), Number(m[3]));
     if (date) return { date, explicit: true, rest: rest.replace(m[0], " ") };
@@ -2272,6 +2300,21 @@ function parseTradeDate(rest: string): { date: string; explicit: boolean; rest: 
   if (m) {
     let date = valid(today.getFullYear(), Number(m[1]), Number(m[2]));
     if (date && date > todayStr()) date = valid(today.getFullYear() - 1, Number(m[1]), Number(m[2]));
+    if (date) return { date, explicit: true, rest: rest.replace(m[0], " ") };
+  }
+  m = rest.match(/(?<![\d.])(\d{1,2})[-/](\d{1,2})(?![\d.])/);
+  if (m && Number(m[1]) >= 1 && Number(m[1]) <= 12 && Number(m[2]) >= 1 && Number(m[2]) <= 31) {
+    let date = valid(today.getFullYear(), Number(m[1]), Number(m[2]));
+    if (date && date > todayStr()) date = valid(today.getFullYear() - 1, Number(m[1]), Number(m[2]));
+    if (date) return { date, explicit: true, rest: rest.replace(m[0], " ") };
+  }
+  m = rest.match(/(本月|这个月)?\s*(\d{1,2})[日号](?!\d)/);
+  if (m && Number(m[2]) >= 1 && Number(m[2]) <= 31) {
+    let date = valid(today.getFullYear(), today.getMonth() + 1, Number(m[2]));
+    if (date && !m[1] && date > todayStr()) {
+      const prev = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+      date = valid(prev.getFullYear(), prev.getMonth() + 1, Number(m[2]));
+    }
     if (date) return { date, explicit: true, rest: rest.replace(m[0], " ") };
   }
   const rel: [RegExp, number][] = [
@@ -2331,8 +2374,9 @@ function buildLocalIndex(trades: Trade[]): LocalSymbol[] {
 
 const SIDE_WORDS: { re: RegExp; side: Side; clear?: boolean }[] = [
   { re: /清仓|全部卖出|卖光|全卖/, side: "sell", clear: true },
-  { re: /减仓|卖出|卖掉|卖了|卖/, side: "sell" },
-  { re: /加仓|建仓|买入|买进|买了|买/, side: "buy" },
+  // 止盈/止损作动作时是卖出；止损位/止损价是计划位，不算方向
+  { re: /减仓|止盈(?!位|价|线)|止损(?!位|价|线)|卖出|卖掉|卖了|卖|\bsell\b/i, side: "sell" },
+  { re: /加仓|补仓|抄底|低吸|定投|建仓|买入|买进|买了|买|\bbuy\b/i, side: "buy" },
 ];
 
 function parseOneTrade(
@@ -2345,7 +2389,7 @@ function parseOneTrade(
   let rest = rawSegment
     .replace(/[０-９Ａ-Ｚａ-ｚ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
     .replace(/(\d),(?=\d{3}\b)/g, "$1")
-    .replace(/[，。；：]/g, (ch) => ({ "，": ",", "。": ".", "；": ";", "：": ":" })[ch] ?? ch)
+    .replace(/[，。；：．％＄]/g, (ch) => ({ "，": ",", "。": ".", "；": ";", "：": ":", "．": ".", "％": "%", "＄": "$" })[ch] ?? ch)
     .trim();
   const original = rest;
 
@@ -2366,6 +2410,7 @@ function parseOneTrade(
   // 策略 / 情绪
   let strategy = "";
   for (const s of [...STRATEGY_SUGGESTIONS, "定投", "网格交易", "止盈", "止损"]) {
+    if ((s === "止盈" || s === "止损") && !new RegExp(`${s}(?![位价线])`).test(original)) continue;
     if (original.includes(s)) {
       strategy = s;
       break;
@@ -2395,9 +2440,28 @@ function parseOneTrade(
   // 费用：手续费5元 / 佣金0.1% / 费用 12.5
   let fee: number | null = null;
   let feePct: number | null = null;
-  const feeMatch = rest.match(
-    new RegExp(String.raw`(?:手续费|佣金|税费|费用)\s*[:]?\s*(${NUM_SRC})\s*(%|元|块)?`),
-  );
+  // 万分之三 / 千分之三 / 佣金万三 是费率，不是金额
+  const feeRateMatch =
+    rest.match(new RegExp(String.raw`(?:手续费|佣金|税费|费用|费率)?\s*万分之\s*(${NUM_SRC})`)) ??
+    rest.match(new RegExp(String.raw`(?:手续费|佣金|税费|费用|费率)?\s*千分之\s*(${NUM_SRC})`));
+  const feeWanMatch = feeRateMatch
+    ? null
+    : rest.match(new RegExp(String.raw`(?:手续费|佣金|税费|费用)\s*万\s*(${NUM_SRC})`));
+  if (feeRateMatch?.[1]) {
+    const v = numValue(feeRateMatch[1]);
+    if (v !== null) feePct = feeRateMatch[0].includes("万分之") ? v / 100 : v / 10;
+    rest = rest.replace(feeRateMatch[0], " ");
+  } else if (feeWanMatch?.[1]) {
+    const v = numValue(feeWanMatch[1]);
+    if (v !== null) feePct = v / 100;
+    rest = rest.replace(feeWanMatch[0], " ");
+  }
+  const feeMatch =
+    feePct !== null
+      ? null
+      : rest.match(
+          new RegExp(String.raw`(?:手续费|佣金|税费|费用|费率)\s*[:]?\s*(${NUM_SRC})\s*(%|元|块)?`),
+        );
   if (feeMatch?.[1]) {
     const v = numValue(feeMatch[1]);
     if (v !== null) {
@@ -2406,6 +2470,13 @@ function parseOneTrade(
     }
     rest = rest.replace(feeMatch[0], " ");
   }
+
+  // 负数不静默翻正（日期已先去掉，BRK-B 的连字符后是字母不受影响）
+  const hasNegative = /-\s*\d/.test(rest);
+  // 涨跌幅/回撤/仓位百分比与目标价/止损位不是成交价，先去掉防污染单价
+  rest = rest
+    .replace(new RegExp(String.raw`(?:目标价|目标|止损位|止损价|止盈位|止盈价)\s*[:]?\s*${NUM_SRC}`, "g"), " ")
+    .replace(/\d+(?:\.\d+)?\s*%/g, " ");
 
   // 显式单价：单价1.512 / @675.39 / 成交价 359 / 1.512元每股
   let price: number | null = null;
@@ -2464,10 +2535,21 @@ function parseOneTrade(
     const esc = bestToken.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     rest = rest.replace(new RegExp(esc, "i"), " ");
   } else {
-    // 明写的代码：6 位 A股 / 0 开头 5 位港股 / 大写美股代码
+    // 明写的代码：6 位 A股 / 0 开头 5 位港股 / 美股代码（含 BRK.B 这类带点类别股）
     const codeA = rest.match(/(?<!\d)(\d{6})(?!\d)/);
     const codeHK = rest.match(/(?<!\d)(0\d{4})(?!\d)/);
-    const codeUS = rest.match(/(?<![A-Za-z])([A-Z]{1,5})(?![A-Za-z])/);
+    const codeUSDotted = rest.match(/(?<![A-Za-z])([A-Za-z]{1,5}[.\-][A-Za-z]{1,2})(?![A-Za-z])/);
+    const codeUS = rest.match(/(?<![A-Za-z.])([A-Z]{1,5})(?![A-Za-z.])/);
+    // 港股短代码（700 / 9988）：有手数语境且后面不跟股/元时才认，补零到 5 位核实
+    const hkShortHit =
+      !codeA && !codeHK && /手/.test(rest)
+        ? rest.match(/(?<!\d)(\d{3,4})(?!\d)(?!\s*(?:股|元|块|%|\.|手))/)
+        : null;
+    // 短代码须在手数之前出现（700 2手），手数之后的三位数是价格不是代码
+    const codeHKShort =
+      hkShortHit && hkShortHit.index !== undefined && hkShortHit.index < rest.search(/手/)
+        ? hkShortHit
+        : null;
     const stopWords = new Set(["ETF", "CNY", "HKD", "USD", "FOMO"]);
     if (codeA?.[1]) {
       candidate = { market: "A", symbol: codeA[1], name: codeA[1], type: "", exchange: "", currency: "CNY", lotSize: 100, price: null, changePct: null };
@@ -2479,6 +2561,19 @@ function parseOneTrade(
       symbolQuery = codeHK[1];
       symbolUnverified = true;
       rest = rest.replace(codeHK[0], " ");
+    } else if (codeHKShort?.[1]) {
+      const padded = codeHKShort[1].padStart(5, "0");
+      const localHit = index.find((c) => c.market === "HK" && c.symbol === padded);
+      candidate = localHit ?? { market: "HK", symbol: padded, name: padded, type: "", exchange: "港交所", currency: "HKD", lotSize: null, price: null, changePct: null };
+      symbolQuery = localHit ? null : padded;
+      symbolUnverified = !localHit;
+      rest = rest.replace(codeHKShort[0], " ");
+    } else if (codeUSDotted?.[1]) {
+      const sym = codeUSDotted[1].toUpperCase().replace("-", ".");
+      candidate = { market: "US", symbol: sym, name: sym, type: "", exchange: "", currency: "USD", lotSize: 1, price: null, changePct: null };
+      symbolQuery = sym;
+      symbolUnverified = true;
+      rest = rest.replace(codeUSDotted[0], " ");
     } else if (codeUS?.[1] && !stopWords.has(codeUS[1])) {
       candidate = { market: "US", symbol: codeUS[1], name: codeUS[1], type: "", exchange: "", currency: "USD", lotSize: 1, price: null, changePct: null };
       symbolQuery = codeUS[1];
@@ -2487,13 +2582,13 @@ function parseOneTrade(
     } else {
       // 剩余中文/拼音片段作为远程联想词
       const cleaned = rest
-        .replace(/清仓|全部卖出|卖光|全卖|减仓|卖出|卖掉|卖了|加仓|建仓|买入|买进|买了|买卖/g, " ")
+        .replace(/清仓|全部卖出|卖光|全卖|减仓|止盈|止损|卖出|卖掉|卖了|加仓|补仓|抄底|低吸|定投|建仓|买入|买进|买了|买卖/g, " ")
         .replace(new RegExp(NUM_SRC, "g"), " ")
         .replace(/[手股元块钱万千亿%$,.;:@/]/g, " ")
         .replace(/\s+/g, " ")
         .trim();
       const chunk = cleaned.split(" ").find((w) => w.length >= 2 && !STRATEGY_SUGGESTIONS.includes(w) && !EMOTIONS.includes(w));
-      if (chunk) symbolQuery = chunk.slice(0, 20);
+      if (chunk && !/^\d+$/.test(chunk)) symbolQuery = chunk.slice(0, 20);
     }
   }
 
@@ -2503,27 +2598,54 @@ function parseOneTrade(
   let lots: number | null = null;
   let ambiguousBare: number | null = null;
 
-  const lotsMatch = rest.match(new RegExp(String.raw`(${NUM_SRC})\s*手`));
+  // 一半 / 半仓（卖出语境）：股数在 resolve 里按持仓一半算
+  const half = /(?:一半|半仓)/.test(rest);
+  if (half) rest = rest.replace(/一半|半仓/g, " ");
+  const lotsMatch = rest.match(new RegExp(String.raw`(${NUM_SRC})\s*手(半)?`));
   if (lotsMatch?.[1]) {
-    lots = numValue(lotsMatch[1]);
+    const base = numValue(lotsMatch[1]);
+    lots = base === null ? null : base + (lotsMatch[2] ? 0.5 : 0);
     rest = rest.replace(lotsMatch[0], " ");
+  } else if (/半手/.test(rest)) {
+    lots = 0.5;
+    rest = rest.replace(/半手/, " ");
   }
-  const sharesMatch = rest.match(new RegExp(String.raw`(${NUM_SRC})\s*(万|千|亿)?\s*股`));
+  const sharesMatch =
+    rest.match(new RegExp(String.raw`(${NUM_SRC})\s*(万|千|亿)?\s*股`)) ??
+    rest.match(/(\d+(?:\.\d+)?)\s*shares?\b/i);
   if (sharesMatch?.[1]) {
     quantity = numValue(sharesMatch[1], sharesMatch[2]);
     rest = rest.replace(sharesMatch[0], " ");
   }
-  // 金额：10万 / 2万元 / 100000元 / $5000 / 投入5千
-  const amountMatch = rest.match(
+  // 金额：10万 / 2万元 / 100000元 / $5000 / 投入5千 / 1万5 / 一万五 / 10w / 5k美元
+  const colloquialWan = rest.match(/(\d+(?:\.\d+)?)\s*万\s*(\d)\s*(千)?\s*(?:元|块钱|块)?(?!\d)/);
+  const chineseAmount = colloquialWan
+    ? null
+    : rest.match(/([一二两三四五六七八九十百千]+[万亿][一二两三四五六七八九十百千]*)(?:元|块钱|块)?/);
+  if (colloquialWan?.[1] && colloquialWan[2]) {
+    amount = Number(colloquialWan[1]) * 10000 + Number(colloquialWan[2]) * 1000;
+    rest = rest.replace(colloquialWan[0], " ");
+  } else if (chineseAmount?.[1]) {
+    // 口语「一万五」= 15000，不是 10005
+    const colloquialCn = chineseAmount[1].match(/^(.+万)([一二两三四五六七八九])$/);
+    const v = colloquialCn?.[1] && colloquialCn[2]
+      ? (cnToNum(colloquialCn[1]) ?? 0) + (CN_DIGITS[colloquialCn[2]] ?? 0) * 1000
+      : cnToNum(chineseAmount[1]);
+    if (v !== null) {
+      amount = v;
+      rest = rest.replace(chineseAmount[0], " ");
+    }
+  }
+  const amountMatch = amount !== null ? null : rest.match(
     new RegExp(
       String.raw`(?:金额|投入|总共|一共|共计|花了|花)?\s*[$¥]\s*(${NUM_SRC})\s*(万|千|亿|k|K|w|W)?` +
-        String.raw`|(${NUM_SRC})\s*(万元|万|千元|千|亿元|亿|美元|港元|港币|人民币|元|块钱|块)`,
+        String.raw`|(${NUM_SRC})\s*(万元|万|千元|千|亿元|亿|[wW](?:元)?|[kK](?:美元|港元|元)?|美元|港元|港币|人民币|元|块钱|块)`,
     ),
   );
   if (amountMatch) {
     const token = amountMatch[1] ?? amountMatch[3] ?? "";
     const scaleRaw = amountMatch[2] ?? amountMatch[4] ?? "";
-    const scale = scaleRaw.replace(/元$/, "");
+    const scale = scaleRaw.replace(/(?:美元|港元|元)$/, "");
     const v = numValue(token, scale || undefined);
     const plainYuan = /^(元|块钱|块|美元|港元|港币|人民币)$/.test(scaleRaw);
     if (v !== null) {
@@ -2563,11 +2685,11 @@ function parseOneTrade(
     if (strategy) leftover = leftover.replace(strategy, " ");
     if (emotion) leftover = leftover.replace(emotion.replace(" 追高", ""), " ");
     leftover = leftover
-      .replace(/清仓|全部卖出|卖光|全卖|减仓|卖出|卖掉|卖了|加仓|建仓|买入|买进|买了|买卖|买|卖/g, " ")
+      .replace(/清仓|全部卖出|卖光|全卖|减仓|止盈|止损|卖出|卖掉|卖了|加仓|补仓|抄底|低吸|定投|建仓|买入|买进|买了|买卖|买|卖|\bbuy\b|\bsell\b/gi, " ")
       .replace(new RegExp(NUM_SRC, "g"), " ")
       .replace(/[手股元块钱万千亿%$,.;:@/、]/g, " ");
     leftover = leftover
-      .replace(/情绪|策略|理由|备注|然后|一下|的|了|我|把|将|在|以|按|每|个|是|和|与/g, " ")
+      .replace(/投入|花了|目标|回撤|跌了|涨了|情绪|策略|理由|备注|然后|一下|的|了|我|把|将|在|以|按|每|个|是|和|与/g, " ")
       .replace(/\s+/g, " ")
       .trim();
     if (leftover.length >= 2 && leftover !== symbolQuery) reason = leftover.slice(0, 200);
@@ -2593,15 +2715,30 @@ function parseOneTrade(
     emotion,
     reason,
     ambiguousBare,
+    half,
+    hasNegative,
     notes,
   };
 }
 
 function splitQuickTrades(text: string): string[] {
-  return text
-    .split(/[;；\n]+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
+  const out: string[] = [];
+  for (const chunk of text.split(/[;；\n]+/)) {
+    // 逗号分两笔：「买入515450 100股 1.5，卖出VOO 1股 675」拆开；
+    // 「因为跌多了，买入…」左半没有方向词，不拆，理由不丢。
+    let rest = chunk;
+    for (;;) {
+      const m = rest.match(
+        /^(.+?)[,，]\s*((?:昨天|前天|大前天|今天|上周[一二三四五六日天]|周[一二三四五六日天])?\s*(?:买入|卖出|清仓|加仓|减仓|建仓|补仓|抄底|定投|止盈|止损).*)$/,
+      );
+      if (!m?.[1] || !m[2] || !/(?:买入|卖出|清仓|加仓|减仓|建仓|补仓|抄底|定投|止盈|止损|买|卖)/.test(m[1]))
+        break;
+      out.push(m[1].trim());
+      rest = m[2];
+    }
+    if (rest.trim()) out.push(rest.trim());
+  }
+  return out.filter((x) => x.length > 0);
 }
 
 interface QuickEnrichment {
@@ -2657,11 +2794,12 @@ function resolveQuickTrade(
   if (parsed.symbolLocked && candidate && !override.candidate) {
     // 图上明写代码：直接锁定，远程只补名称/每手，不给候选
     const exact = remote.find(
-      (c) => c.symbol.toUpperCase() === candidate?.symbol.toUpperCase() && c.market === candidate?.market,
+      (c) => c.symbol.toUpperCase().replace("-", ".") === candidate?.symbol.toUpperCase().replace("-", ".") && c.market === candidate?.market,
     );
     if (exact) {
       candidate = {
         ...exact,
+        symbol: candidate.symbol,
         name: candidateDisplayName(exact),
         lotSize: exact.lotSize ?? candidate.lotSize,
       };
@@ -2672,9 +2810,9 @@ function resolveQuickTrade(
   } else if (remote.length > 0) {
     if (candidate && parsed.symbolUnverified) {
       const exact = remote.find(
-        (c) => c.symbol.toUpperCase() === candidate?.symbol.toUpperCase() && c.market === candidate?.market,
+        (c) => c.symbol.toUpperCase().replace("-", ".") === candidate?.symbol.toUpperCase().replace("-", ".") && c.market === candidate?.market,
       );
-      if (exact) candidate = { ...exact, name: candidateDisplayName(exact) };
+      if (exact) candidate = { ...exact, symbol: candidate.symbol, name: candidateDisplayName(exact) };
       else if (alternatives.length === 0)
         alternatives = mergeAlternatives([candidate], remote.slice(0, 4));
     } else if (!candidate) {
@@ -2701,6 +2839,9 @@ function resolveQuickTrade(
   } else if (parsed.symbolUnverified && enrich?.settled && remote.length === 0 && !override.candidate) {
     notes.push(`代码 ${candidate.symbol} 未在行情源核实到，请确认无误`);
   }
+  if (candidate && parsed.symbolUnverified && searching && !override.candidate)
+    missing.push("标的核实中…");
+  if (parsed.hasNegative) missing.push("句中有负数，请核对");
 
   const lotSize =
     candidate?.lotSize ?? enrich?.quoteLotSize ?? (candidate && candidate.market !== "HK" ? MARKETS[candidate.market].defaultLot : null);
@@ -2727,9 +2868,16 @@ function resolveQuickTrade(
   else if (parsed.lots !== null) {
     if (lotSize !== null) {
       quantity = parsed.lots * lotSize;
-      notes.push(`${fmtNum(parsed.lots, 0)} 手 × 每手 ${fmtNum(lotSize, 0)} 股`);
+      notes.push(`${fmtNum(parsed.lots, parsed.lots % 1 ? 1 : 0)} 手 × 每手 ${fmtNum(lotSize, 0)} 股`);
     } else {
-      missing.push("每手股数（查询中…）");
+      missing.push(enrich?.settled ? "每手股数（未查到，请在股数框直接填股数）" : "每手股数（查询中…）");
+    }
+  } else if (parsed.half) {
+    if (holdingQty !== null && holdingQty > 0) {
+      quantity = holdingQty / 2;
+      notes.push(`一半：按当前持仓 ${fmtNum(holdingQty, 0)} 股的一半 ${fmtNum(quantity, 0)} 股`);
+    } else {
+      missing.push("一半股数（未找到该标的持仓）");
     }
   } else if (parsed.clearAll) {
     if (holdingQty !== null && holdingQty > 0) {
@@ -2741,7 +2889,7 @@ function resolveQuickTrade(
   } else if (budget !== null && price !== null && price > 0) {
     const step = side === "sell" && candidate?.market !== "HK" ? 1 : (lotSize ?? 1);
     if (candidate?.market === "HK" && lotSize === null) {
-      missing.push("每手股数（查询中…）");
+      missing.push(enrich?.settled ? "每手股数（未查到，请在股数框直接填股数）" : "每手股数（查询中…）");
     } else {
       quantity = Math.floor(budget / price / step) * step;
       if (quantity <= 0) {
@@ -2759,7 +2907,9 @@ function resolveQuickTrade(
     missing.push(
       parsed.ambiguousBare !== null && !override.ambiguousAs
         ? `「${fmtNum(parsed.ambiguousBare, 0)}」是股数还是金额`
-        : "股数（或总金额）",
+        : budget !== null
+          ? "股数（补单价后按金额换算）"
+          : "股数（或总金额）",
     );
   }
   if (quantity !== null && quantity <= 0) missing.push("股数");
@@ -2773,8 +2923,25 @@ function resolveQuickTrade(
     notes.push(`费用按 ${parsed.feePct}% 估算`);
   }
 
+  if (fee < 0) missing.push("费用不能为负");
+  if (fee > 1e9) missing.push("费用过大，请核对");
+  if (price !== null && price > 1e9) missing.push("单价过大，请核对");
+  if (quantity !== null && quantity > 1e12) missing.push("股数过大，请核对");
+  if (
+    candidate && side === "buy" && quantity !== null && lotSize !== null && lotSize > 1 &&
+    quantity % lotSize !== 0
+  )
+    notes.push(`买入数量不是每手 ${fmtNum(lotSize, 0)} 股的整数倍，请核对`);
+
   const tradeDate = override.tradeDate ?? parsed.tradeDate;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) missing.push("日期");
+  else {
+    const [yy = 0, mm = 0, dd = 0] = tradeDate.split("-").map(Number);
+    const dt = new Date(yy, mm - 1, dd);
+    if (dt.getFullYear() !== yy || dt.getMonth() !== mm - 1 || dt.getDate() !== dd)
+      missing.push("日期不存在，请核对");
+    else if (tradeDate > todayStr()) missing.push("日期是未来，请核对");
+  }
 
   return {
     parsed,
@@ -2941,11 +3108,13 @@ function QuickTradePanel({
   const [imageParsed, setImageParsed] = useState<ParsedTrade[]>([]);
   const [imageBusy, setImageBusy] = useState(false);
   const [imageStatus, setImageStatus] = useState("");
+  const [hint, setHint] = useState("");
+  const recognizedFilesRef = useRef<Set<string>>(new Set());
   const imageSeqRef = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const [overrides, setOverrides] = useState<Record<string, QuickOverride>>({});
   const [enrichMap, setEnrichMap] = useState<Record<string, QuickEnrichment>>({});
-  const requestedRef = useRef<Set<string>>(new Set());
+  const requestedRef = useRef<Map<string, number>>(new Map());
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const focusInputAtEnd = () => {
@@ -2974,6 +3143,8 @@ function QuickTradePanel({
     setImageParsed([]);
     setOverrides({});
     setImageStatus("");
+    setHint("");
+    recognizedFilesRef.current.clear();
   }, [resetNonce]);
 
   useEffect(() => {
@@ -3016,10 +3187,20 @@ function QuickTradePanel({
     () => [...segments.map((s) => parseOneTrade(s, index, knownKeys)), ...imageParsed],
     [segments, index, knownKeys, imageParsed],
   );
-  /* 预览手改按段位存（图片段按识别序号），不按原文存：继续输入
-     改动原文时，手改的单价/股数/候选/方向不被冲掉。 */
-  const segKey = (i: number, parsed: ParsedTrade) =>
-    parsed.fromImage ? `img|${parsed.raw}` : `seg|${i}`;
+  /* 预览手改按「方向+标的」签名存（图片段按识别序号），不按原文/段位存：
+     继续输入改数字不冲掉手改；删掉前一段，后段手改也不会串到别的标的上。 */
+  const segKey = (i: number, parsed: ParsedTrade) => {
+    if (parsed.fromImage) return `img|${parsed.raw}`;
+    const sig = `${parsed.side ?? "?"}|${parsed.candidate ? `${parsed.candidate.market}|${parsed.candidate.symbol}` : (parsed.symbolQuery ?? parsed.alternatives[0]?.symbol ?? "?")}`;
+    let occ = 0;
+    for (let j = 0; j < i; j++) {
+      const q = parsedList[j];
+      if (!q || q.fromImage) continue;
+      const qs = `${q.side ?? "?"}|${q.candidate ? `${q.candidate.market}|${q.candidate.symbol}` : (q.symbolQuery ?? q.alternatives[0]?.symbol ?? "?")}`;
+      if (qs === sig) occ += 1;
+    }
+    return `seg|${sig}|${occ}`;
+  };
   const overrideOf = (i: number, parsed: ParsedTrade) => overrides[segKey(i, parsed)] ?? {};
   const setOverride = (i: number, parsed: ParsedTrade, patch: QuickOverride) =>
     setOverrides((prev) => ({
@@ -3064,7 +3245,7 @@ function QuickTradePanel({
       const override = overrideOf(i, parsed);
       if (parsed.symbolQuery && !override.candidate) {
         const key = `q:${parsed.symbolQuery}`;
-        if (!requestedRef.current.has(key)) {
+        if (Date.now() - (requestedRef.current.get(key) ?? 0) > 5 * 60_000) {
           jobs.push({
             key,
             run: async () => {
@@ -3086,7 +3267,8 @@ function QuickTradePanel({
           (cand.lotSize === null && (parsed.lots !== null || parsed.amount !== null)));
       if (cand && needQuote) {
         const key = `p:${cand.market}|${cand.symbol}`;
-        if (!requestedRef.current.has(key)) {
+        // 现价只缓存 60 秒：面板常驻不卸载，隔很久再记同一标的不能用旧现价估算
+        if (Date.now() - (requestedRef.current.get(key) ?? 0) > 60_000) {
           jobs.push({
             key,
             run: async () => {
@@ -3104,8 +3286,9 @@ function QuickTradePanel({
     if (jobs.length === 0) return;
     const timer = setTimeout(() => {
       for (const job of jobs) {
-        if (requestedRef.current.has(job.key)) continue;
-        requestedRef.current.add(job.key);
+        const ttl = job.key.startsWith("p:") ? 60_000 : 5 * 60_000;
+        if (Date.now() - (requestedRef.current.get(job.key) ?? 0) <= ttl) continue;
+        requestedRef.current.set(job.key, Date.now());
         void job.run().then((result) =>
           setEnrichMap((prev) => ({ ...prev, [job.key]: result })),
         );
@@ -3114,7 +3297,7 @@ function QuickTradePanel({
     return () => clearTimeout(timer);
     // resolvedList 每次渲染重算，靠 requestedRef 防重复请求
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parsedList, overrides]);
+  }, [parsedList, overrides, focusNonce]);
 
   // 输入过程中不弹确认卡：至少识别出标的（或有候选可点选）才显示预览确认卡；
   // 只有方向词/不完整输入时只显示输入框和示例，不显示待确认卡与补齐按钮。
@@ -3129,8 +3312,17 @@ function QuickTradePanel({
     if (!saving) saveLockRef.current = false;
   }, [saving]);
   const trySave = () => {
-    // 箭头钮与确认钮连点/双击只落库一次（saving 状态更新前先上锁）
-    if (!allReady || saving || saveLockRef.current) return;
+    if (visibleResolved.length > 30) {
+      setHint("一次最多记录 30 笔，请分批保存");
+      return;
+    }
+    if (!allReady) {
+      if (!committedText.trim() && imageParsed.length === 0)
+        setHint("先说一句，如：买入515450 10万");
+      return;
+    }
+    if (saving || saveLockRef.current) return;
+    setHint("");
     saveLockRef.current = true;
     onSave(visibleResolved);
   };
@@ -3144,7 +3336,19 @@ function QuickTradePanel({
   }, [visibleCount, imageStatus, imageBusy, committedText]);
 
   const recognizeFiles = async (files: FileList | File[] | null) => {
-    const picked = files ? Array.from(files).slice(0, 4) : [];
+    const allPicked = files ? Array.from(files).slice(0, 4) : [];
+    // 同一张截图重复选：不重复识别、不重复记账
+    const picked = allPicked.filter((f) => {
+      const fp = `${f.name}|${f.size}|${f.lastModified}`;
+      if (recognizedFilesRef.current.has(fp)) return false;
+      recognizedFilesRef.current.add(fp);
+      return true;
+    });
+    if (allPicked.length > 0 && picked.length === 0) {
+      if (fileRef.current) fileRef.current.value = "";
+      setImageStatus("这张截图已经识别过了，在下方确认卡核对保存即可");
+      return;
+    }
     // 立刻清掉文件框：识别失败/忙碌时重选同一张图也能再次触发
     if (fileRef.current) fileRef.current.value = "";
     if (picked.length === 0) return;
@@ -3166,6 +3370,8 @@ function QuickTradePanel({
           try {
             const { dataBase64, mimeType } = await fileToJpegBase64(file);
             const r = await api.recognizeTradeImage({ dataBase64, mimeType, today: todayStr() });
+            if (r.trades.length === 0)
+              recognizedFilesRef.current.delete(`${file.name}|${file.size}|${file.lastModified}`);
             if (r.trades.length > 0) {
               found += r.trades.length;
               setImageParsed((prev) => [
@@ -3174,6 +3380,7 @@ function QuickTradePanel({
               ]);
             }
           } catch (e) {
+            recognizedFilesRef.current.delete(`${file.name}|${file.size}|${file.lastModified}`);
             // 单张失败不中断其余截图，最后如实汇总
             failed = e instanceof Error ? e.message : "图片识别失败，换一张截图，或转手动填写";
           }
@@ -3237,6 +3444,7 @@ function QuickTradePanel({
           maxLength={2000}
           value={text}
           onChange={(e) => {
+            setHint("");
             setText(e.target.value);
             if (!composingRef.current && !(e.nativeEvent as InputEvent).isComposing)
               setCommittedText(e.target.value);
@@ -3294,6 +3502,11 @@ function QuickTradePanel({
       {imageStatus && (
         <p role="status" className="mt-2 text-xs text-[var(--dim)]">
           {imageStatus}
+        </p>
+      )}
+      {(hint || text.length >= 2000) && (
+        <p role="status" className="mt-2 text-xs text-[var(--warn)]">
+          {text.length >= 2000 ? "已达 2000 字上限，超出部分没有记下，请分批输入" : hint}
         </p>
       )}
 
@@ -5079,11 +5292,17 @@ function TradesTab({
     }
   };
   const openEntry = (mode: "ai" | "manual", focusAi = mode === "ai") => {
+    // 手动草稿没保存就关掉再打开：保留已填内容，不清掉重填
+    const hasManualDraft =
+      editingId === null &&
+      (form.symbol.trim() || form.name.trim() || form.price.trim() || form.quantity.trim() || form.reason.trim());
     setEditingId(null);
-    setSelected(null);
-    priceTouchedRef.current = false;
-    setForm(emptyForm());
-    setSellLimit(null);
+    if (!hasManualDraft) {
+      setSelected(null);
+      priceTouchedRef.current = false;
+      setForm(emptyForm());
+      setSellLimit(null);
+    }
     setFormError("");
     setQuickSaveError("");
     setEntryMode(mode);
@@ -5359,7 +5578,7 @@ function TradesTab({
       for (const [idx, r] of vars.list.entries()) {
         if (!r.candidate || !r.side || r.price === null || r.quantity === null) continue;
         // 部分保存失败后重试：已落库的笔跳过，不重复记录
-        const sig = `${idx}|${r.candidate.market}|${r.candidate.symbol}|${r.side}|${r.price}|${r.quantity}|${r.fee}|${r.tradeDate}`;
+        const sig = `${idx}|${r.candidate.market}|${r.candidate.symbol}|${r.side}`;
         if (quickSavedSigRef.current.has(sig)) continue;
         const created = await api.addTrade({
           market: r.candidate.market,
@@ -5511,9 +5730,21 @@ function TradesTab({
       qty > sellLimit.quantity + 1e-9
     )
       return setFormError(`卖出数量不能超过当前持仓 ${fmtNum(sellLimit.quantity, 4)} 股。`);
+    if (!/^[A-Za-z0-9.\-]+$/.test(form.symbol.trim()))
+      return setFormError("标的代码只能是字母、数字、点或连字符，请核对。");
+    if (price > 1e9) return setFormError("成交价过大，请核对。");
+    if (qty > 1e12) return setFormError("数量过大，请核对。");
     const fee = parseNum(form.fee);
     if (form.fee.trim() !== "" && (fee === null || fee < 0)) return setFormError("费用不能为负数。");
+    if (fee !== null && fee > 1e9) return setFormError("费用过大，请核对。");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(form.tradeDate)) return setFormError("请选择交易日期。");
+    {
+      const [yy = 0, mm = 0, dd = 0] = form.tradeDate.split("-").map(Number);
+      const dt = new Date(yy, mm - 1, dd);
+      if (dt.getFullYear() !== yy || dt.getMonth() !== mm - 1 || dt.getDate() !== dd)
+        return setFormError("交易日期不存在，请核对。");
+      if (form.tradeDate > todayStr()) return setFormError("交易日期不能是未来，请核对。");
+    }
     submitLockRef.current = true;
     save.mutate({ ...form, id: editingId, session: entrySessionRef.current });
   };
@@ -5625,11 +5856,13 @@ function TradesTab({
         aria-hidden
         onClick={() =>
           closeForm(() => {
+            if (editingId !== null) {
+              setSelected(null);
+              priceTouchedRef.current = false;
+              setForm(emptyForm());
+              setSellLimit(null);
+            }
             setEditingId(null);
-            setSelected(null);
-            priceTouchedRef.current = false;
-            setForm(emptyForm());
-            setSellLimit(null);
           })
         }
         className="fixed inset-0 z-30 bg-black/35 transition-opacity duration-[250ms] ease-out"
@@ -5816,11 +6049,13 @@ function TradesTab({
           className="flex h-9 min-h-9 w-9 items-center justify-center text-[var(--dim)] transition active:scale-95"
           onClick={() =>
             closeForm(() => {
+              if (editingId !== null) {
+                setSelected(null);
+                priceTouchedRef.current = false;
+                setForm(emptyForm());
+                setSellLimit(null);
+              }
               setEditingId(null);
-              setSelected(null);
-              priceTouchedRef.current = false;
-              setForm(emptyForm());
-              setSellLimit(null);
             })
           }
         >
@@ -5870,7 +6105,14 @@ function TradesTab({
     {showForm && (editingId !== null || entryMode === "manual") && (
     <div className="entry-panel-in">
     <div className="grid grid-cols-2 gap-2">
-      <MarketPicker value={form.market} onChange={(m) => { set({ market: m }); setSelected(null); }} ariaLabel="交易市场" />
+      <MarketPicker value={form.market} onChange={(m) => {
+        if (selected && selected.market !== m) {
+          setSelected(null);
+          priceTouchedRef.current = false;
+          set({ market: m, symbol: "", name: "", price: "" });
+          setNotice("已切换市场，请重新选择标的。");
+        } else set({ market: m });
+      }} ariaLabel="交易市场" />
       <div className="flex rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] p-0.5" role="group" aria-label="买入或卖出">
         {(
           [
@@ -6254,13 +6496,23 @@ function TradesTab({
       </section>
       {undoTrade && (
         <UndoToast
+          key={`del-${undoTrade.id}`}
           message={`已删除 ${undoTrade.name || undoTrade.symbol} 这笔记录`}
-          onUndo={() => undoDeleteTrade.mutate(undoTrade)}
+          onUndo={() => {
+            if (undoLockRef.current || undoDeleteTrade.isPending) return;
+            undoLockRef.current = true;
+            undoDeleteTrade.mutate(undoTrade, {
+              onSettled: () => {
+                undoLockRef.current = false;
+              },
+            });
+          }}
           onDismiss={() => setUndoTrade(null)}
         />
       )}
       {quickSaved && (
         <UndoToast
+          key={`quick-${quickSaved.ids.join("-")}`}
           message={quickSaved.label}
           onUndo={() => {
             if (undoLockRef.current || undoQuickSave.isPending) return;
